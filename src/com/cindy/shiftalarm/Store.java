@@ -439,7 +439,7 @@ public final class Store {
         }
 
         public void setLead(int v) {
-            lead = Math.max(15, Math.min(240, v));
+            lead = Math.max(1, Math.min(240, v));
             save();
         }
 
@@ -753,7 +753,7 @@ public final class Store {
                 JSONObject leads=o.optJSONObject("leads");
                 if(leads!=null) for(Iterator<String> it=leads.keys();it.hasNext();) {
                     String key=it.next(); int n=leads.optInt(key);
-                    if(n>=15 && n<=240) s.leads.put(key,n);
+                    if(n>=1 && n<=240) s.leads.put(key,n);
                 }
                 s.workWake = o.optBoolean("workWake", true);
                 s.lead = o.optInt("lead", 90);

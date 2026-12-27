@@ -147,66 +147,183 @@ public final class Dialogs {
         parent.addView(v, new LinearLayout.LayoutParams(1, Ui.dp(hDp)));
     }
 
-    /** 手动输入提前叫醒分钟数。 */
+    /** 手动输入提前叫醒分钟数：底部弹层 + 大数字输入 + 常用时间快捷键。 */
     public static void showLeadInput(final Activity act, final String title, final int current,
                                      final int min, final int max, final Runnable onFollowDefault,
                                      final IntCallback onSave) {
-        LinearLayout box = new LinearLayout(act);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(20);
-        box.setPadding(pad, Ui.dp(6), pad, 0);
-        TextView tip = Ui.tv(act, "输入 " + min + "–" + max + " 分钟；−/+ 每次调整 15 分钟", 13, Ui.MUTED, 0);
-        box.addView(tip);
+        LinearLayout root = sheetRoot(act, title, "输入 " + min + "–" + max + " 分钟，或点下方常用时间");
+        final Dialog[] holder = new Dialog[1];
+
+        LinearLayout inputWrap = new LinearLayout(act);
+        inputWrap.setOrientation(LinearLayout.HORIZONTAL);
+        inputWrap.setGravity(Gravity.CENTER_VERTICAL);
+        inputWrap.setBackground(Ui.strokeBg(0xFFF4FAFB, 20, 0xFFDCEBED, 1));
+        inputWrap.setPadding(Ui.dp(16), 0, Ui.dp(18), 0);
         final EditText input = new EditText(act);
         input.setText(String.valueOf(current));
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
-        input.setTextSize(24);
+        input.setTextSize(34);
         input.setTextColor(Ui.INK);
+        input.setTypeface(Ui.tf(2));
         input.setGravity(Gravity.CENTER);
-        input.setBackground(Ui.bg(Ui.SOFT, 14));
-        input.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        input.setBackground(null);
+        input.setIncludeFontPadding(false);
         input.setSelectAllOnFocus(true);
+        inputWrap.addView(input, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+        TextView unit = Ui.tv(act, "分钟", 14, Ui.MUTED, 1);
+        inputWrap.addView(unit, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = Ui.dp(10);
-        box.addView(input, ilp);
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(82));
+        ilp.topMargin = Ui.dp(2);
+        root.addView(inputWrap, ilp);
 
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(act)
-                .setTitle(title)
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("确定", null);
-        if (onFollowDefault != null) {
-            builder.setNeutralButton("跟随默认", (d, w) -> {
-                onFollowDefault.run();
-            });
+        final TextView errorTv = Ui.tv(act, "", 12.5f, 0xFFB5472D, 1);
+        errorTv.setGravity(Gravity.CENTER);
+        errorTv.setVisibility(View.GONE);
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = Ui.dp(6);
+        root.addView(errorTv, elp);
+
+        TextView presetTitle = Ui.tv(act, "常用时间", 12, Ui.MUTED, 1);
+        LinearLayout.LayoutParams ptlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ptlp.topMargin = Ui.dp(16);
+        root.addView(presetTitle, ptlp);
+
+        int[] presets = {1, 5, 15, 30, 45, 60, 90, 120, 180, 240};
+        LinearLayout grid = new LinearLayout(act);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = Ui.dp(8);
+        root.addView(grid, glp);
+        for (int rowIndex = 0; rowIndex < 2; rowIndex++) {
+            LinearLayout row = new LinearLayout(act);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            if (rowIndex > 0) rlp.topMargin = Ui.dp(8);
+            grid.addView(row, rlp);
+            for (int col = 0; col < 5; col++) {
+                final int value = presets[rowIndex * 5 + col];
+                TextView chip = Ui.tv(act, String.valueOf(value), 13.5f, Ui.INK_SOFT, 1);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+                chip.setBackground(Ui.rippleWith(Ui.bg(0xFFF0F7F8, 14)));
+                chip.setClickable(true);
+                chip.setFocusable(true);
+                chip.setContentDescription("提前 " + value + " 分钟");
+                chip.setOnClickListener(v -> {
+                    input.setText(String.valueOf(value));
+                    input.setSelection(input.getText().length());
+                    errorTv.setVisibility(View.GONE);
+                });
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                if (col > 0) clp.leftMargin = Ui.dp(7);
+                row.addView(chip, clp);
+            }
         }
-        final android.app.AlertDialog dialog = builder.create();
-        dialog.setOnShowListener(d -> {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-                String text = input.getText().toString().trim();
-                int value;
-                try {
-                    value = Integer.parseInt(text);
-                } catch (Exception e) {
-                    Toast.makeText(act, "请输入数字", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (value < min || value > max) {
-                    Toast.makeText(act, "请输入 " + min + "–" + max + " 之间的分钟数", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                dialog.dismiss();
-                onSave.onValue(value);
-            });
-            input.requestFocus();
-            try {
-                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-            } catch (Throwable ignored) {
+
+        final TextView confirm = Ui.tv(act, "确定", 16, 0xFFFFFFFF, 1);
+        confirm.setGravity(Gravity.CENTER);
+        confirm.setBackground(Ui.rippleWith(Ui.bg(Ui.BRAND, 18)));
+        confirm.setClickable(true);
+        confirm.setFocusable(true);
+        final Runnable syncLabel = () -> {
+            String s = input.getText().toString().trim();
+            confirm.setText(s.isEmpty() ? "确定" : "确定 · " + s + " 分钟");
+        };
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                errorTv.setVisibility(View.GONE);
+                syncLabel.run();
             }
         });
-        dialog.show();
+        syncLabel.run();
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(52));
+        clp.topMargin = Ui.dp(18);
+        root.addView(confirm, clp);
+
+        if (onFollowDefault != null) {
+            LinearLayout secondary = new LinearLayout(act);
+            secondary.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = Ui.dp(10);
+            root.addView(secondary, slp);
+
+            TextView follow = Ui.tv(act, "跟随默认", 14.5f, Ui.INK_SOFT, 1);
+            follow.setGravity(Gravity.CENTER);
+            follow.setBackground(Ui.rippleWith(Ui.bg(Ui.SOFT, 16)));
+            follow.setClickable(true);
+            follow.setFocusable(true);
+            follow.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                onFollowDefault.run();
+            });
+            secondary.addView(follow, new LinearLayout.LayoutParams(0, Ui.dp(46), 1f));
+
+            TextView cancel = Ui.tv(act, "取消", 14.5f, Ui.INK_SOFT, 1);
+            cancel.setGravity(Gravity.CENTER);
+            cancel.setBackground(Ui.rippleWith(Ui.bg(Ui.SOFT, 16)));
+            cancel.setClickable(true);
+            cancel.setFocusable(true);
+            cancel.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
+            LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(0, Ui.dp(46), 1f);
+            clp2.leftMargin = Ui.dp(10);
+            secondary.addView(cancel, clp2);
+        } else {
+            TextView cancel = Ui.tv(act, "取消", 14.5f, Ui.INK_SOFT, 1);
+            cancel.setGravity(Gravity.CENTER);
+            cancel.setBackground(Ui.rippleWith(Ui.bg(Ui.SOFT, 16)));
+            cancel.setClickable(true);
+            cancel.setFocusable(true);
+            cancel.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
+            LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(46));
+            clp2.topMargin = Ui.dp(10);
+            root.addView(cancel, clp2);
+        }
+
+        confirm.setOnClickListener(v -> {
+            String text = input.getText().toString().trim();
+            int value;
+            try {
+                value = Integer.parseInt(text);
+            } catch (Exception e) {
+                errorTv.setText("请输入 1 个数字");
+                errorTv.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (value < min || value > max) {
+                errorTv.setText("请输入 " + min + "–" + max + " 之间的分钟数");
+                errorTv.setVisibility(View.VISIBLE);
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            onSave.onValue(value);
+        });
+
+        holder[0] = showSheet(act, root);
+        input.postDelayed(() -> {
+            try {
+                input.requestFocus();
+                input.setSelection(input.getText().length());
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) act.getSystemService(Activity.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+            } catch (Throwable ignored) {
+            }
+        }, 200);
     }
 
     // ---------------------------------------------------------------- 当日排班详情

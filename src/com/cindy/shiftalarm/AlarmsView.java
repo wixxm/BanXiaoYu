@@ -121,17 +121,17 @@ public class AlarmsView extends ScrollView {
         card.addView(row);
 
         card.addView(leadRow("提前叫醒", st.lead + " 分钟", st.workWake, v -> {
-            int nl = st.lead + v * 15;
-            if (nl >= 15 && nl <= 240) {
+            int nl = Math.max(1, Math.min(240, st.lead + v * 15));
+            if (nl != st.lead) {
                 st.setLead(nl);
                 onChanged.run();
             }
-        }, () -> Dialogs.showLeadInput((android.app.Activity) c, "提前叫醒（分钟）", st.lead, 15, 240,
+        }, () -> Dialogs.showLeadInput((android.app.Activity) c, "提前叫醒", st.lead, 1, 240,
                 null, value -> {
                     st.setLead(value);
                     onChanged.run();
                 })));
-        TextView leadTip = Ui.tv(c, "点数字可直接输入分钟，−/+ 每次 15 分钟", 11.5f, Ui.MUTED, 0);
+        TextView leadTip = Ui.tv(c, "点数字可直接输入 1–240 分钟，−/+ 每次 15 分钟", 11.5f, Ui.MUTED, 0);
         LinearLayout.LayoutParams leadTipLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         leadTipLp.topMargin = Ui.dp(4);
@@ -152,10 +152,10 @@ public class AlarmsView extends ScrollView {
     }
     private void addLead(LinearLayout card,Store.State st,String key,String label) {
         card.addView(leadRow(label,(st.leads.containsKey(key)?"":"默认 ")+st.leadFor(key)+"分",st.workWake,dir->{
-            int n=st.leadFor(key)+dir*15;
-            if(n>=15 && n<=240) { st.leads.put(key,n);st.save();onChanged.run(); }
-        }, () -> Dialogs.showLeadInput((android.app.Activity) c, label + " · 提前叫醒（分钟）",
-                st.leadFor(key), 15, 240, () -> {
+            int n=Math.max(1,Math.min(240,st.leadFor(key)+dir*15));
+            if(n!=st.leadFor(key)) { st.leads.put(key,n);st.save();onChanged.run(); }
+        }, () -> Dialogs.showLeadInput((android.app.Activity) c, label + " · 提前叫醒",
+                st.leadFor(key), 1, 240, () -> {
                     st.leads.remove(key);
                     st.save();
                     onChanged.run();
