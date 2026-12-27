@@ -29,11 +29,10 @@ public class AlarmService extends Service {
     public static final String ACTION_SNOOZE = "com.cindy.shiftalarm.action.SNOOZE_RING";
 
     private static volatile boolean running = false;
+    private static volatile boolean starting = false;
 
-    private MediaPlayer player;
+    private AlarmTone alarmTone;
     private Vibrator vibrator;
-    private Handler handler;
-    private float volume = 0.04f;
     private boolean strong;
     private String shiftCode;
     private String label;
@@ -42,6 +41,19 @@ public class AlarmService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /** AlarmReceiver 请求启动服务前标记，避免 RingActivity 与服务同时播放。 */
+    public static void markStarting() {
+        starting = true;
+    }
+
+    public static void clearStarting() {
+        starting = false;
+    }
+
+    public static boolean isActive() {
+        return running || starting;
     }
 
     public static void sendStop(Context c) {
@@ -62,22 +74,6 @@ public class AlarmService extends Service {
         }
     }
 
-    private final Runnable ramp = new Runnable() {
-        @Override
-        public void run() {
-            if (!running) return;
-            if (player != null) {
-                float step = strong ? 0.06f : ("gentle".equals(Store.get(AlarmService.this).mode) ? 0.028f : 0.04f);
-                volume = Math.min(1f, volume + step);
-                try {
-                    player.setVolume(volume, volume);
-                } catch (Exception ignored) {
-                }
-            }
-            if (handler != null) handler.postDelayed(this, 500);
-        }
-    };
-
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -91,10 +87,12 @@ public class AlarmService extends Service {
         }
         String action = intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            starting = false;
             stopRing();
             return START_NOT_STICKY;
         }
         if (ACTION_SNOOZE.equals(action)) {
+            starting = false;
             Scheduler.scheduleSnooze(this, 5 * 60_000L,
                     intent.getStringExtra(Scheduler.EXTRA_SHIFT),
                     intent.getStringExtra(Scheduler.EXTRA_LABEL));
@@ -108,10 +106,11 @@ public class AlarmService extends Service {
             snooze = intent.getBooleanExtra(Scheduler.EXTRA_SNOOZE, false);
         }
         if (running) {
+            starting = false;
             return START_NOT_STICKY;
         }
         running = true;
-        handler = new Handler(Looper.getMainLooper());
+        starting = false;
         strong = "strong".equals(Store.get(this).mode);
         try {
             startForeground(Scheduler.NOTIF_ID, buildNotification());
@@ -157,24 +156,8 @@ public class AlarmService extends Service {
     }
 
     private void startRinging() {
-        try {
-            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            player.setDataSource(this, uri);
-            player.setLooping(true);
-            player.prepare();
-            volume = 0.04f;
-            player.setVolume(volume, volume);
-            player.start();
-            handler.postDelayed(ramp, 400);
-        } catch (Exception e) {
-            releasePlayer();
-        }
+        if (alarmTone == null) alarmTone = new AlarmTone(this);
+        alarmTone.start();
         if (Store.get(this).vibrate) {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -189,22 +172,15 @@ public class AlarmService extends Service {
     }
 
     private void releasePlayer() {
-        if (player != null) {
-            try {
-                player.stop();
-            } catch (Exception ignored) {
-            }
-            try {
-                player.release();
-            } catch (Exception ignored) {
-            }
-            player = null;
+        if (alarmTone != null) {
+            alarmTone.stop();
+            alarmTone = null;
         }
     }
 
     private void stopRing() {
         running = false;
-        if (handler != null) handler.removeCallbacksAndMessages(null);
+        starting = false;
         releasePlayer();
         try {
             if (vibrator != null) vibrator.cancel();
@@ -222,7 +198,7 @@ public class AlarmService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        if (handler != null) handler.removeCallbacksAndMessages(null);
+        starting = false;
         releasePlayer();
         try {
             if (vibrator != null) vibrator.cancel();

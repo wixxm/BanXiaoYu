@@ -31,6 +31,10 @@ public final class Dialogs {
         void run();
     }
 
+    public interface IntCallback {
+        void onValue(int value);
+    }
+
     private Dialogs() {}
 
     static Dialog showSheet(Activity act, View content) {
@@ -141,6 +145,68 @@ public final class Dialogs {
     private static void gap(LinearLayout parent, int hDp) {
         View v = new View(parent.getContext());
         parent.addView(v, new LinearLayout.LayoutParams(1, Ui.dp(hDp)));
+    }
+
+    /** 手动输入提前叫醒分钟数。 */
+    public static void showLeadInput(final Activity act, final String title, final int current,
+                                     final int min, final int max, final Runnable onFollowDefault,
+                                     final IntCallback onSave) {
+        LinearLayout box = new LinearLayout(act);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = Ui.dp(20);
+        box.setPadding(pad, Ui.dp(6), pad, 0);
+        TextView tip = Ui.tv(act, "输入 " + min + "–" + max + " 分钟；−/+ 每次调整 15 分钟", 13, Ui.MUTED, 0);
+        box.addView(tip);
+        final EditText input = new EditText(act);
+        input.setText(String.valueOf(current));
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
+        input.setTextSize(24);
+        input.setTextColor(Ui.INK);
+        input.setGravity(Gravity.CENTER);
+        input.setBackground(Ui.bg(Ui.SOFT, 14));
+        input.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(12));
+        input.setSelectAllOnFocus(true);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = Ui.dp(10);
+        box.addView(input, ilp);
+
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(act)
+                .setTitle(title)
+                .setView(box)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定", null);
+        if (onFollowDefault != null) {
+            builder.setNeutralButton("跟随默认", (d, w) -> {
+                onFollowDefault.run();
+            });
+        }
+        final android.app.AlertDialog dialog = builder.create();
+        dialog.setOnShowListener(d -> {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+                String text = input.getText().toString().trim();
+                int value;
+                try {
+                    value = Integer.parseInt(text);
+                } catch (Exception e) {
+                    Toast.makeText(act, "请输入数字", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (value < min || value > max) {
+                    Toast.makeText(act, "请输入 " + min + "–" + max + " 之间的分钟数", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                dialog.dismiss();
+                onSave.onValue(value);
+            });
+            input.requestFocus();
+            try {
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            } catch (Throwable ignored) {
+            }
+        });
+        dialog.show();
     }
 
     // ---------------------------------------------------------------- 当日排班详情

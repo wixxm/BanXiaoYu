@@ -36,12 +36,19 @@ public class AlarmReceiver extends BroadcastReceiver {
             else AttendanceReceiver.rearm(app);
             app.sendBroadcast(new Intent(AttendanceEngine.ACTION_CHANGED).setPackage(app.getPackageName()));
         }
-        boolean foreground = isAppForeground(app);
-        Log.i(TAG, "alarm fired test=" + test + " snooze=" + snooze + " foreground=" + foreground);
+        Log.i(TAG, "alarm fired test=" + test + " snooze=" + snooze);
 
-        // 先把后续闹钟补齐，再去响铃
-        Scheduler.scheduleAll(app);
-        Scheduler.ensureChannel(app);
+        // 先把后续闹钟补齐，再去响铃；排程失败不能影响本次响铃
+        try {
+            Scheduler.scheduleAll(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "reschedule before ringing failed", e);
+        }
+        try {
+            Scheduler.ensureChannel(app);
+        } catch (Throwable e) {
+            Log.w(TAG, "ensure channel failed", e);
+        }
 
         Intent ring = new Intent(app, RingActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -51,30 +58,29 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .putExtra(Scheduler.EXTRA_TEST, test)
                 .putExtra(Scheduler.EXTRA_SNOOZE, snooze);
 
-        // App 在前台时直接拉起响铃页并由页面自己播放铃声，不弹通知；
-        // 在后台/锁屏时启动响铃前台服务：负责铃声、震动和全屏通知，再尝试直接拉起响铃页。
-        if (!foreground) {
-            boolean serviceStarted = false;
-            try {
-                Intent svc = new Intent(app, AlarmService.class)
-                        .setAction(AlarmService.ACTION_START)
-                        .putExtra(Scheduler.EXTRA_SHIFT, shift)
-                        .putExtra(Scheduler.EXTRA_LABEL, label)
-                        .putExtra(Scheduler.EXTRA_TEST, test)
-                        .putExtra(Scheduler.EXTRA_SNOOZE, snooze);
-                if (Build.VERSION.SDK_INT >= 26) {
-                    app.startForegroundService(svc);
-                } else {
-                    app.startService(svc);
-                }
-                serviceStarted = true;
-                Log.i(TAG, "ring service start requested");
-            } catch (Exception e) {
-                Log.w(TAG, "ring service start failed", e);
+        // 无论前台后台都先启动响铃前台服务：即使 RingActivity 被系统拦截，也由服务负责发声。
+        boolean serviceStarted = false;
+        try {
+            Intent svc = new Intent(app, AlarmService.class)
+                    .setAction(AlarmService.ACTION_START)
+                    .putExtra(Scheduler.EXTRA_SHIFT, shift)
+                    .putExtra(Scheduler.EXTRA_LABEL, label)
+                    .putExtra(Scheduler.EXTRA_TEST, test)
+                    .putExtra(Scheduler.EXTRA_SNOOZE, snooze);
+            AlarmService.markStarting();
+            if (Build.VERSION.SDK_INT >= 26) {
+                app.startForegroundService(svc);
+            } else {
+                app.startService(svc);
             }
-            if (!serviceStarted) {
-                postFallbackNotification(app, ring, test, snooze, label);
-            }
+            serviceStarted = true;
+            Log.i(TAG, "ring service start requested");
+        } catch (Throwable e) {
+            AlarmService.clearStarting();
+            Log.w(TAG, "ring service start failed", e);
+        }
+        if (!serviceStarted) {
+            postFallbackNotification(app, ring, test, snooze, label);
         }
 
         try {
@@ -96,7 +102,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             } else {
                 text = label == null ? "倒班闹钟" : label;
             }
-            Notification.Builder b = new Notification.Builder(app, Scheduler.CHANNEL_ID);
+            Notification.Builder b = new Notification.Builder(app, Scheduler.ALARM_SOUND_CHANNEL_ID);
             b.setSmallIcon(R.drawable.ic_stat_alarm)
                     .setContentTitle(title)
                     .setContentText(text)

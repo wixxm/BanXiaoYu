@@ -126,7 +126,16 @@ public class AlarmsView extends ScrollView {
                 st.setLead(nl);
                 onChanged.run();
             }
-        }));
+        }, () -> Dialogs.showLeadInput((android.app.Activity) c, "提前叫醒（分钟）", st.lead, 15, 240,
+                null, value -> {
+                    st.setLead(value);
+                    onChanged.run();
+                })));
+        TextView leadTip = Ui.tv(c, "点数字可直接输入分钟，−/+ 每次 15 分钟", 11.5f, Ui.MUTED, 0);
+        LinearLayout.LayoutParams leadTipLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        leadTipLp.topMargin = Ui.dp(4);
+        card.addView(leadTip, leadTipLp);
         TextView custom=Ui.tv(c,"按班次设置提前时间"+(expanded?"  −":"  ＋"),14,Ui.BRAND,1);
         custom.setGravity(Gravity.CENTER_VERTICAL);
         custom.setOnClickListener(v->{expanded=!expanded;refresh();});
@@ -145,7 +154,16 @@ public class AlarmsView extends ScrollView {
         card.addView(leadRow(label,(st.leads.containsKey(key)?"":"默认 ")+st.leadFor(key)+"分",st.workWake,dir->{
             int n=st.leadFor(key)+dir*15;
             if(n>=15 && n<=240) { st.leads.put(key,n);st.save();onChanged.run(); }
-        }));
+        }, () -> Dialogs.showLeadInput((android.app.Activity) c, label + " · 提前叫醒（分钟）",
+                st.leadFor(key), 15, 240, () -> {
+                    st.leads.remove(key);
+                    st.save();
+                    onChanged.run();
+                }, value -> {
+                    st.leads.put(key, value);
+                    st.save();
+                    onChanged.run();
+                })));
     }
 
     private void buildRestCard(final Store.State st) {
@@ -190,12 +208,13 @@ public class AlarmsView extends ScrollView {
                     st.setRestTime(nt);
                     onChanged.run();
                 }
-            }));
+            }, null));
         }
     }
 
-    /** 带 − / + 的一行设置。delta 为 -1 / +1。 */
-    private LinearLayout leadRow(String label, String value, boolean enabled, final IntSetter setter) {
+    /** 带 − / + 的一行设置。delta 为 -1 / +1；edit 不为 null 时点数值可手动输入。 */
+    private LinearLayout leadRow(String label, String value, boolean enabled, final IntSetter setter,
+                                 final Runnable edit) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -225,6 +244,17 @@ public class AlarmsView extends ScrollView {
             row.setAlpha(0.38f);
             minus.setEnabled(false);
             plus.setEnabled(false);
+            if (edit != null) valueTv.setEnabled(false);
+        }
+        if (edit != null) {
+            valueTv.setBackground(Ui.rippleWith(Ui.bg(Ui.SOFT, 12)));
+            valueTv.setPadding(Ui.dp(10), Ui.dp(7), Ui.dp(10), Ui.dp(7));
+            valueTv.setClickable(true);
+            valueTv.setFocusable(true);
+            valueTv.setContentDescription(label + " 当前 " + value + "，点按手动输入");
+            valueTv.setOnClickListener(v -> {
+                if (enabled) edit.run();
+            });
         }
         row.addView(minus);
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(

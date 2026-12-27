@@ -511,6 +511,16 @@ public class MainActivity extends Activity implements HomeView.Listener {
         if (!appStarted) return;
         if (runningMarked) StageMarker.mark(this, "running");
         try {
+            // 如果闹钟正在响但响铃页没有成功弹出（例如小米拦截后台启动），回到应用时补弹响铃页。
+            if (AlarmService.isActive()
+                    && android.os.SystemClock.elapsedRealtime() - RingActivity.lastDismissedAt > 3000) {
+                startActivity(new Intent(this, RingActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
             AttendanceService.planChanged();
         } catch (Throwable t) {
             CrashLog.note(this, t, "恢复考勤刷新");

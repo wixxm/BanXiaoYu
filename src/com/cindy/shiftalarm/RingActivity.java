@@ -39,12 +39,12 @@ import java.util.Random;
 
 /** 响铃页：渐强铃声 + 震动 + 分级防睡过头挑战。 */
 public class RingActivity extends Activity {
-    private MediaPlayer player;
+    static volatile long lastDismissedAt = 0;
+    private AlarmTone alarmTone;
     private Vibrator vibrator;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
 
-    private float volume = 0.04f;
     private boolean strong = false;
     private int correctNeeded = 1;
     private int correctCount = 0;
@@ -59,22 +59,6 @@ public class RingActivity extends Activity {
 
     private TextView timeTv, question, progress, feedback;
     private final TextView[] optViews = new TextView[4];
-
-    private final Runnable ramp = new Runnable() {
-        @Override
-        public void run() {
-            if (stopped) return;
-            if (player != null) {
-                float step = strong ? 0.06f : ("gentle".equals(Store.get(RingActivity.this).mode) ? 0.028f : 0.04f);
-                volume = Math.min(1f, volume + step);
-                try {
-                    player.setVolume(volume, volume);
-                } catch (Exception ignored) {
-                }
-            }
-            handler.postDelayed(this, 500);
-        }
-    };
 
     private final Runnable clockTick = new Runnable() {
         @Override
@@ -100,13 +84,24 @@ public class RingActivity extends Activity {
         Ui.applySystemBars(this, false);
 
         readIntent(getIntent());
-        usingService = AlarmService.isRunning();
+        usingService = AlarmService.isActive();
         buildUi();
         if (!usingService) {
-            // 前台响铃由页面自己播放；后台响铃由 AlarmService 播放
+            // 服务没有启动时由页面自己播放
             startAlarm();
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(Scheduler.NOTIF_ID);
+        } else {
+            // 服务可能正在启动中；若短暂等待后仍未运行，页面接管发声。
+            handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (stopped || AlarmService.isRunning()) return;
+                    usingService = false;
+                    startAlarm();
+                    NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nm != null) nm.cancel(Scheduler.NOTIF_ID);
+                }
+            }, 1500);
         }
         handler.post(clockTick);
     }
@@ -356,24 +351,8 @@ public class RingActivity extends Activity {
     }
 
     private void startAlarm() {
-        try {
-            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            player = new MediaPlayer();
-            player.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            player.setDataSource(this, uri);
-            player.setLooping(true);
-            player.prepare();
-            volume = 0.04f;
-            player.setVolume(volume, volume);
-            player.start();
-            handler.postDelayed(ramp, 400);
-        } catch (Exception e) {
-            releasePlayer();
-        }
+        if (alarmTone == null) alarmTone = new AlarmTone(this);
+        alarmTone.start();
         if (Store.get(this).vibrate) {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -388,16 +367,9 @@ public class RingActivity extends Activity {
     }
 
     private void releasePlayer() {
-        if (player != null) {
-            try {
-                player.stop();
-            } catch (Exception ignored) {
-            }
-            try {
-                player.release();
-            } catch (Exception ignored) {
-            }
-            player = null;
+        if (alarmTone != null) {
+            alarmTone.stop();
+            alarmTone = null;
         }
     }
 
@@ -425,6 +397,7 @@ public class RingActivity extends Activity {
     }
 
     private void finishLocal() {
+        lastDismissedAt = android.os.SystemClock.elapsedRealtime();
         handler.removeCallbacksAndMessages(null);
         releasePlayer();
         try {

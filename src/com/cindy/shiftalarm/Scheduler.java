@@ -6,6 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 
 import java.time.Instant;
@@ -23,6 +26,8 @@ public final class Scheduler {
     public static final String EXTRA_TEST = "test";
     public static final String EXTRA_SNOOZE = "snooze";
     public static final String CHANNEL_ID = "shift_alarm_ring";
+    /** 服务启动失败时的备用响铃通知频道，带系统闹钟声音。 */
+    public static final String ALARM_SOUND_CHANNEL_ID = "shift_alarm_ring_sound";
     public static final String ATTENDANCE_CHANNEL_ID = "shift_alarm_attendance";
     public static final int NOTIF_ID = 4201;
     public static final int ATTENDANCE_NOTIF_ID = 4310;
@@ -189,19 +194,30 @@ public final class Scheduler {
         AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         PendingIntent pi = firePi(app, req, shiftCode, label, test, snooze);
+        boolean exact = false;
         try {
-            boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
-            if (exact) {
+            exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+        } catch (Throwable ignored) {
+        }
+        if (exact) {
+            try {
                 Intent show = new Intent(app, MainActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 PendingIntent showPi = PendingIntent.getActivity(app, 60000 + req, show,
                         PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
                 am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, showPi), pi);
-            } else {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+                return;
+            } catch (Throwable ignored) {
             }
-        } catch (SecurityException e) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        }
+        try {
+            if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        } catch (Throwable ignored) {
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+            } catch (Throwable ignored2) {
+            }
         }
     }
 
@@ -236,6 +252,21 @@ public final class Scheduler {
             ch.setDescription("到点响铃、全屏提醒与稍后提醒");
             ch.setSound(null, null);
             ch.enableVibration(false);
+            ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(ch);
+        }
+        if (nm.getNotificationChannel(ALARM_SOUND_CHANNEL_ID) == null) {
+            NotificationChannel ch = new NotificationChannel(ALARM_SOUND_CHANNEL_ID, "闹钟响铃（备用）",
+                    NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("后台无法播放闹钟时的响铃通知");
+            AudioAttributes attrs = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build();
+            Uri sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (sound != null) ch.setSound(sound, attrs);
+            ch.enableVibration(true);
+            ch.setVibrationPattern(new long[]{0, 600, 500, 600});
             ch.setLockscreenVisibility(android.app.Notification.VISIBILITY_PUBLIC);
             nm.createNotificationChannel(ch);
         }
