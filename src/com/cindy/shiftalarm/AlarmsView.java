@@ -99,14 +99,23 @@ public class AlarmsView extends ScrollView {
     }
 
     private void buildWakeWarning() {
-        if (android.os.Build.VERSION.SDK_INT < 34) return;
-        try {
-            android.app.NotificationManager nm = (android.app.NotificationManager)
-                    c.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm == null || nm.canUseFullScreenIntent()) return;
-        } catch (Throwable ignored) {
-            return;
+        boolean fullOk = true;
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            try {
+                android.app.NotificationManager nm = (android.app.NotificationManager)
+                        c.getSystemService(Context.NOTIFICATION_SERVICE);
+                fullOk = nm == null || nm.canUseFullScreenIntent();
+            } catch (Throwable ignored) {
+            }
         }
+        boolean overlayOk = true;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                overlayOk = android.provider.Settings.canDrawOverlays(c);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (fullOk && overlayOk) return;
         LinearLayout warn = new LinearLayout(c);
         warn.setOrientation(LinearLayout.VERTICAL);
         warn.setPadding(Ui.dp(14), Ui.dp(12), Ui.dp(14), Ui.dp(12));
@@ -114,8 +123,8 @@ public class AlarmsView extends ScrollView {
         warn.setClickable(true);
         warn.setFocusable(true);
         warn.setContentDescription("锁屏唤醒未开启，点按去设置全屏通知");
-        warn.addView(Ui.tv(c, "锁屏唤醒未开启", 14, 0xFF8A5200, 1));
-        TextView desc = Ui.tv(c, "允许「全屏通知」后，锁屏时才能自动弹出响铃页；小米还需允许后台弹出界面和锁屏显示。点此设置  ›", 11.5f, 0xFF9A6418, 0);
+        warn.addView(Ui.tv(c, "锁屏唤醒权限未开启", 14, 0xFF8A5200, 1));
+        TextView desc = Ui.tv(c, "需要开启「全屏通知」和「显示在其他应用上层」；小米还需允许后台弹出界面和锁屏显示。点此检查并设置  ›", 11.5f, 0xFF9A6418, 0);
         desc.setLineSpacing(Ui.dp(2), 1f);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -123,17 +132,9 @@ public class AlarmsView extends ScrollView {
         warn.addView(desc, dlp);
         warn.setOnClickListener(v -> {
             try {
-                android.content.Intent i = new android.content.Intent(
-                        android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                        android.net.Uri.parse("package:" + c.getPackageName()));
-                i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                c.startActivity(i);
-            } catch (Throwable t) {
-                try {
-                    c.startActivity(new android.content.Intent(c, BatteryGuideActivity.class)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-                } catch (Throwable ignored) {
-                }
+                c.startActivity(new android.content.Intent(c, BatteryGuideActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable ignored) {
             }
         });
         LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(

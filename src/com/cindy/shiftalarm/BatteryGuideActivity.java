@@ -239,6 +239,8 @@ public class BatteryGuideActivity extends Activity {
             }
             card.addView(statusRow("锁屏全屏唤醒", fullScreenOk, "已允许", "需允许"));
         }
+        boolean overlayOk = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+        card.addView(statusRow("显示在其他应用上层", overlayOk, "已允许", "需允许"));
 
         AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
         boolean exactOk = Build.VERSION.SDK_INT < 31 || am == null || am.canScheduleExactAlarms();
@@ -276,6 +278,22 @@ public class BatteryGuideActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(44));
             fslp.topMargin = Ui.dp(10);
             card.addView(fs, fslp);
+        }
+        if (!overlayOk) {
+            TextView ov = actionButton("设置显示在其他应用上层", Ui.BRAND_SOFT, Ui.BRAND, 14, 44);
+            ov.setOnClickListener(v -> openOverlaySettings());
+            LinearLayout.LayoutParams ovlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(44));
+            ovlp.topMargin = Ui.dp(10);
+            card.addView(ov, ovlp);
+        }
+        if (detectBrand() == 0) {
+            TextView mi = actionButton("小米权限设置（后台弹出界面 / 锁屏显示）", Ui.BRAND_SOFT, Ui.BRAND, 14, 44);
+            mi.setOnClickListener(v -> openMiuiPermissions());
+            LinearLayout.LayoutParams milp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(44));
+            milp.topMargin = Ui.dp(10);
+            card.addView(mi, milp);
         }
 
         TextView batteryBtn = actionButton("打开电池优化设置", Ui.BRAND, 0xFFFFFFFF, 15, 48);
@@ -500,6 +518,49 @@ public class BatteryGuideActivity extends Activity {
             }
         }
         openNotificationSettings();
+    }
+
+    private void openOverlaySettings() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (tryStart(i)) return;
+            } catch (Throwable ignored) {
+            }
+        }
+        openAppDetails();
+    }
+
+    private void openMiuiPermissions() {
+        String[][] targets = {
+                {"com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity"},
+                {"com.miui.securitycenter", "com.miui.permcenter.permissions.AppPermissionsEditorActivity"},
+                {"com.lbe.security.miui", "com.lbe.security.miui.PermissionManagerActivity"}
+        };
+        for (String[] t : targets) {
+            try {
+                Intent i = new Intent("miui.intent.action.APP_PERM_EDITOR");
+                i.setClassName(t[0], t[1]);
+                i.putExtra("extra_pkgname", getPackageName());
+                i.putExtra("packageName", getPackageName());
+                i.putExtra("extra_package_name", getPackageName());
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (tryStart(i)) return;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            Intent i = new Intent("miui.intent.action.APP_PERM_EDITOR");
+            i.putExtra("extra_pkgname", getPackageName());
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (tryStart(i)) return;
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "没有找到小米权限设置页，已打开应用信息，请手动允许后台弹出界面与锁屏显示",
+                Toast.LENGTH_LONG).show();
+        openAppDetails();
     }
 
     private void openAutoStart(int brand) {

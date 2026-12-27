@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -33,6 +34,7 @@ public class AlarmService extends Service {
 
     private AlarmTone alarmTone;
     private Vibrator vibrator;
+    private PowerManager.WakeLock screenLock;
     private boolean strong;
     private String shiftCode;
     private String label;
@@ -118,6 +120,17 @@ public class AlarmService extends Service {
         } catch (Exception e) {
             Log.w(TAG, "startForeground failed", e);
         }
+        try {
+            Intent ring = new Intent(this, RingActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(Scheduler.EXTRA_SHIFT, shiftCode)
+                    .putExtra(Scheduler.EXTRA_LABEL, label)
+                    .putExtra(Scheduler.EXTRA_TEST, test)
+                    .putExtra(Scheduler.EXTRA_SNOOZE, snooze);
+            startActivity(ring);
+        } catch (Throwable ignored) {
+        }
         startRinging();
         return START_NOT_STICKY;
     }
@@ -155,7 +168,31 @@ public class AlarmService extends Service {
         return b.build();
     }
 
+    private void wakeScreen() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm == null) return;
+            if (screenLock == null) {
+                screenLock = pm.newWakeLock(PowerManager.FULL_WAKE_LOCK
+                        | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                        | PowerManager.ON_AFTER_RELEASE, "ShiftAlarm:screen");
+                screenLock.setReferenceCounted(false);
+            }
+            screenLock.acquire(5 * 60 * 1000L);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseScreenLock() {
+        try {
+            if (screenLock != null && screenLock.isHeld()) screenLock.release();
+        } catch (Throwable ignored) {
+        }
+        screenLock = null;
+    }
+
     private void startRinging() {
+        wakeScreen();
         if (alarmTone == null) alarmTone = new AlarmTone(this);
         alarmTone.start();
         if (Store.get(this).vibrate) {
@@ -182,6 +219,7 @@ public class AlarmService extends Service {
         running = false;
         starting = false;
         releasePlayer();
+        releaseScreenLock();
         try {
             if (vibrator != null) vibrator.cancel();
         } catch (Exception ignored) {
@@ -200,6 +238,7 @@ public class AlarmService extends Service {
         running = false;
         starting = false;
         releasePlayer();
+        releaseScreenLock();
         try {
             if (vibrator != null) vibrator.cancel();
         } catch (Exception ignored) {
