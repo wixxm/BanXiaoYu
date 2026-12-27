@@ -37,7 +37,8 @@ public class BatteryGuideActivity extends Activity {
             {
                     "打开「应用信息」→ 省电策略 → 选择「无限制」。",
                     "打开「自启动」，允许倒班闹钟自启动。",
-                    "在「其他权限」里允许「后台弹出界面」和「锁屏显示」（部分机型有）。",
+                    "在「其他权限」里允许「后台弹出界面」「锁屏显示」「显示悬浮窗」（部分机型名称不同）。",
+                    "在「应用信息 → 通知」里允许通知，并开启「全屏通知」或「锁屏通知」。",
                     "打开最近任务，下拉倒班闹钟卡片并点锁头，锁定后台。"
             },
             {
@@ -230,6 +231,15 @@ public class BatteryGuideActivity extends Activity {
         boolean notifOk = nm != null && nm.areNotificationsEnabled();
         card.addView(statusRow("通知权限", notifOk, "已开启", "未开启"));
 
+        boolean fullScreenOk = true;
+        if (Build.VERSION.SDK_INT >= 34 && nm != null) {
+            try {
+                fullScreenOk = nm.canUseFullScreenIntent();
+            } catch (Throwable ignored) {
+            }
+            card.addView(statusRow("锁屏全屏唤醒", fullScreenOk, "已允许", "需允许"));
+        }
+
         AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
         boolean exactOk = Build.VERSION.SDK_INT < 31 || am == null || am.canScheduleExactAlarms();
         card.addView(statusRow("精确闹钟", exactOk, "已允许", "需允许"));
@@ -258,6 +268,14 @@ public class BatteryGuideActivity extends Activity {
             grant.setOnClickListener(v->explainBackground());
             card.addView(Ui.spacer(this,10));
             card.addView(grant,Ui.lp(-1,Ui.dp(44)));
+        }
+        if (Build.VERSION.SDK_INT >= 34 && !fullScreenOk) {
+            TextView fs = actionButton("设置锁屏全屏唤醒", Ui.BRAND_SOFT, Ui.BRAND, 14, 44);
+            fs.setOnClickListener(v -> openFullScreenIntentSettings());
+            LinearLayout.LayoutParams fslp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(44));
+            fslp.topMargin = Ui.dp(10);
+            card.addView(fs, fslp);
         }
 
         TextView batteryBtn = actionButton("打开电池优化设置", Ui.BRAND, 0xFFFFFFFF, 15, 48);
@@ -469,6 +487,19 @@ public class BatteryGuideActivity extends Activity {
         i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (!tryStart(i)) openAppDetails();
+    }
+
+    private void openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                        Uri.parse("package:" + getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (tryStart(i)) return;
+            } catch (Throwable ignored) {
+            }
+        }
+        openNotificationSettings();
     }
 
     private void openAutoStart(int brand) {

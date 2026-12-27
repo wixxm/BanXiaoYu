@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 /**
@@ -29,7 +30,10 @@ final class AlarmTone {
     private AudioFocusRequest focusRequest;
     private boolean strong;
     private boolean gentle;
-    private float volume = 0.18f;
+    private float volume = 0.1f;
+    private float startVolume = 0.1f;
+    private long rampStart;
+    private long rampDuration = 20000L;
     private boolean running;
     private boolean toneMode;
 
@@ -66,15 +70,18 @@ final class AlarmTone {
                 handler.postDelayed(this, 1800);
                 return;
             }
+            float elapsed = Math.max(0L, SystemClock.elapsedRealtime() - rampStart);
+            float p = Math.min(1f, elapsed / (float) rampDuration);
             if (player != null) {
-                float step = strong ? 0.07f : (gentle ? 0.03f : 0.05f);
-                volume = Math.min(1f, volume + step);
+                // 由小到大平滑渐强：开始很轻，随后逐渐加快上升，到设定时长满音量。
+                float curve = (float) Math.pow(p, 1.25);
+                volume = Math.max(0.02f, Math.min(1f, startVolume + (1f - startVolume) * curve));
                 try {
                     player.setVolume(volume, volume);
                 } catch (Throwable ignored) {
                 }
             }
-            handler.postDelayed(this, 400);
+            handler.postDelayed(this, p < 1f ? 300 : 1000);
         }
     };
 
@@ -87,12 +94,20 @@ final class AlarmTone {
         ensureAlarmVolume(app);
         acquireWakeLock();
         acquireFocus();
+        startVolume = strong ? 0.16f : (gentle ? 0.06f : 0.1f);
+        rampDuration = strong ? 10000L : (gentle ? 35000L : 20000L);
+        resetRamp();
         // 先用应用内置提示音，保证系统铃声 URI 不可用或被设为静音时仍能响。
         boolean ok = playBuiltIn();
         if (!ok) ok = playUri(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM));
         if (!ok) ok = playUri(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
         if (!ok) startToneFallback();
-        handler.postDelayed(ramp, toneMode ? 1800 : 450);
+        handler.postDelayed(ramp, toneMode ? 1800 : 250);
+    }
+
+    private void resetRamp() {
+        volume = startVolume;
+        rampStart = SystemClock.elapsedRealtime();
     }
 
     private MediaPlayer newPlayer() {
@@ -185,7 +200,7 @@ final class AlarmTone {
 
     private void switchToBuiltIn() {
         releasePlayer();
-        volume = 0.18f;
+        resetRamp();
         if (!playBuiltIn()) startToneFallback();
     }
 

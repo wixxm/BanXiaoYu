@@ -78,7 +78,8 @@ public class RingActivity extends Activity {
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
+                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
         getWindow().setStatusBarColor(Color.TRANSPARENT);
         getWindow().setNavigationBarColor(Color.TRANSPARENT);
         Ui.applySystemBars(this, false);
@@ -353,6 +354,10 @@ public class RingActivity extends Activity {
     private void startAlarm() {
         if (alarmTone == null) alarmTone = new AlarmTone(this);
         alarmTone.start();
+        try {
+            AlarmTone.ensureAlarmVolume(this);
+        } catch (Throwable ignored) {
+        }
         if (Store.get(this).vibrate) {
             try {
                 vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
