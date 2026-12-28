@@ -1,5 +1,0 @@
-<resources>
-    <style name="LaunchTheme" parent="@style/AppTheme">
-        <item name="android:windowSplashScreenBackground">@color/icon_bg</item>
-    </style>
-</resources>

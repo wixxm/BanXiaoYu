@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">班小屿</string>
+    <string name="about_app">关于%1$s</string>
+    <string name="startup_error">%1$s上次启动出错</string>
+    <string name="error_label">%1$s错误信息</string>
+</resources>

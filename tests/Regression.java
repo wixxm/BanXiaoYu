@@ -1,6 +1,7 @@
 package com.cindy.shiftalarm;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.TimeZone;
 
 /** Standalone JVM regression checks. Run tests/run.ps1 after build.ps1. */
@@ -14,8 +15,62 @@ public final class Regression {
     private static ShiftChecks checkAt(WorkPlan plan,Lunch lunch,Store.AttRecord r,long now,boolean enabled) {
         return lunch.nextCheck(plan,r,now,enabled,ShiftChecks.next(plan,r,now));
     }
+    private static void smartChecks(){
+        final long m=60000,t=100*m;
+        SmartPolicy a=new SmartPolicy();
+        check(a.trigger(0,false),"first movement");
+        check(!a.trigger(299999,false) && a.trigger(300000,false),"motion cooldown");
+        check(a.trigger(1,true)&&!a.trigger(20000,true)&&a.trigger(30001,true),"separate fence cooldown");
+        check(a.burst(t,false) && a.followAt(t)==t+30000,"motion follow-up");
+        check(!a.burst(t+60000,false) && a.followAt(t+2*m)==0,"motion bounded to 2 minutes");
+        check(!a.burst(t+9*m,true)&&a.burst(t+10*m,true),"do not renew bursts");
+        check(a.followAt(t+15*m)==0,"edge bounded to 5 minutes");
+        check(SmartPolicy.near(122,100)&&!SmartPolicy.near(20,100),"near edge");
+        check(SmartPolicy.distant(1200,100)&&!SmartPolicy.distant(999,100),"far field");
+        check(SmartPolicy.awayAt(t,t,false)==t+2*m,"early field");
+        check(SmartPolicy.awayAt(t,t+20*m,false)==t+25*m,"field backoff");
+        check(SmartPolicy.awayAt(t,t+1,true)==t+12*m,"far interval");
+        check(SmartPolicy.awayAt(0,t,false)==0,"no trip");
+        for(int side=0;side<2;side++){
+            SmartPolicy v=new SmartPolicy();int other=1-side;
+            check(v.observe(side,other,100,t,100)==SmartPolicy.Decision.FIRST,"transition candidate");
+            check(v.confirmAt(t)==t+30000,"scheduled confirmation");
+            check(v.observe(side,other,100,t,101)==SmartPolicy.Decision.DUPLICATE,"same sample never double counts");
+            check(v.observe(side,other,5100,t+5000,5100)==SmartPolicy.Decision.EARLY,"correlated updates");
+            check(v.observe(side,-1,20100,t+20000,20100)==SmartPolicy.Decision.UNCERTAIN,"bad fix not counted");
+            check(v.observe(side,other,30100,t+30000,30100)==SmartPolicy.Decision.VERIFIED && v.firstStamp==t,"preserve first credible instant");
+            v.clearVote();
+            check(v.observe(side,other,60100,t+60000,60100)==SmartPolicy.Decision.FIRST,"fresh transition");
+            check(v.observe(side,side,90100,t+90000,90100)==SmartPolicy.Decision.CANCELLED && v.confirmAt(t+90000)==0,"reversal veto");
+            v.observe(side,other,100100,t+100000,100100);
+            check(v.observe(side,other,221100,t+221000,221100)==SmartPolicy.Decision.FIRST,"old candidate expires");
+        }
+        SmartPolicy edge=new SmartPolicy();edge.burst(t,false);
+        check(edge.burst(t+m,true) && edge.followEnd==t+5*m,"enter edge extends from first movement only");
+        check(!edge.burst(t+4*m,true) && edge.followAt(t+5*m)==0,"edge cannot keep itself alive");
+        LocalDate d=LocalDate.of(2026,12,28);
+        WorkPlan p=new WorkPlan(d,new Shift("test","test","T",480,1020,0,0,0,0,true),-1,-1);
+        Store.AttRecord r=new Store.AttRecord();
+        check(!SmartChecks.monitoring(p,r,p.from+m),"no sensors before arrival");
+        r.in=p.from;
+        check(SmartChecks.monitoring(p,r,p.from+m),"monitor after arrival");
+        r.out=p.from+10*m;
+        check(SmartChecks.monitoring(p,r,r.out+2*m),"keep monitoring while away");
+        r.homeAt=r.out+3*m;
+        check(!SmartChecks.monitoring(p,r,r.homeAt+2*m),"respect lunch standby");
+        r.homeAt=0;r.out=p.to-10*m;
+        check(!SmartChecks.monitoring(p,r,p.to-5*m),"stop after closing exit");
+        r.out=0;check(!SmartChecks.monitoring(p,r,p.to),"no extra sensor monitoring outside hours");
+        SmartPolicy.Steps steps=new SmartPolicy.Steps();boolean trigger=false;
+        for(int i=0;i<50;i++)trigger|=steps.sample(200*i,9.81f);
+        check(!trigger,"desk idle");
+        check(!steps.sample(10000,15),"single bump");
+        for(int i=0;i<7;i++){steps.sample(14000+i*600,9.8f);trigger|=steps.sample(14200+i*600,12.8f);}
+        check(trigger,"sustained walking");
+    }
     public static void main(String[] args) {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
+        smartChecks();
         TrackingPolicy p=new TrackingPolicy();
         check(p.sample(101000,101000,0,150,8,-1)==1,"arrival");
         check(p.sample(106000,106000,20,150,8,1)==1,"steady");
@@ -45,7 +100,33 @@ public final class Regression {
         check(ShiftChecks.preview(plan,null,"上车值班",false).contains("计划下班  17:00（上车值班）\n下班检查  16:30"),"explain duty end and check start");
         check(ShiftChecks.preview(night,null,"夜班",false).contains("次日 06:00（夜班）\n下班检查  次日 05:30"),"overnight preview");
         check(ShiftChecks.next(plan,null,plan.from-1000).at==plan.from,"check at shift start");
-        check(ShiftChecks.next(plan,null,plan.from).at==plan.from+10*m,"retry only if not arrived");
+        for(int retry=1;retry<=10;retry++){
+            ShiftChecks due=ShiftChecks.next(plan,null,plan.from+(retry-1)*30000L);
+            check(due.at==plan.from+retry*30000L && due.phase==ShiftChecks.Phase.RETRY,"30s retry "+retry);
+        }
+        check(ShiftChecks.next(plan,null,plan.from+5*m).at==plan.from+10*m,"end fast checks at 5min");
+        check(ShiftChecks.next(plan,null,plan.from+299900).at==plan.from+300000,"restart keeps cutoff");
+        check(!ShiftChecks.expiredRetry(plan,plan.from+5*m+100),"allow final dispatch jitter");
+        check(ShiftChecks.expiredRetry(plan,plan.from+5*m+3000),"late retry discarded");
+        Store.AttRecord early=new Store.AttRecord();early.in=plan.from+2*m;
+        check(ShiftChecks.next(plan,early,early.in).at==early.in+30*m,"stop retries on arrival");
+        TrackingPolicy verify=new TrackingPolicy();
+        int side=verify.sample(1000,1000,74,100,34,0);
+        check(side<0,"borderline alone is not a punch");
+        verify.confirmedTime(1000,side,74,100,34,true);
+        check(verify.reason().equals("范围内待复核"),"eligible first sample");
+        side=verify.sample(121000,121000,45,100,9,0);
+        check(side==1 && verify.confirmedTime(121000,side,45,100,9,true)==1000,"06:45 preserved at 06:47");
+        verify.reset();
+        verify.confirmedTime(1,verify.sample(1,1,25,100,80,0),25,100,80,true);
+        check(verify.confirmedTime(30001,verify.sample(30001,30001,20,100,5,0),20,100,5,true)==30001,"no coarse backdating");
+        verify.reset();
+        verify.confirmedTime(1,verify.sample(1,1,74,100,34,0),74,100,34,true);
+        verify.confirmedTime(30001,verify.sample(30001,30001,160,100,7,0),160,100,7,true);
+        check(verify.confirmedTime(60001,verify.sample(60001,60001,20,100,5,0),20,100,5,true)==60001,"outside cancels candidate");
+        verify.reset();
+        verify.confirmedTime(1,verify.sample(1,1,74,100,34,0),74,100,34,true);
+        check(verify.confirmedTime(301001,verify.sample(301001,301001,30,100,7,0),30,100,7,true)==301001,"candidate expires");
         check(ShiftChecks.next(plan,null,plan.from+30*m).at==plan.from+60*m,"no sustained retries");
         Store.AttRecord day=new Store.AttRecord(); day.in=plan.from;
         long cursor=plan.from-1000;
@@ -282,6 +363,49 @@ public final class Regression {
         check(effort.days==4 && effort.streak==3 && effort.nightStreak==3,"gaps reset attendance streaks");
         check(effort.shortestGap==13*H && effort.gapDate.equals(d.plusDays(2)),"overnight interval uses previous end");
         check(effort.longest==11*H && effort.longDays==1 && effort.longestDate.equals(d.plusDays(1)),"long days only");
+        long[] segments=new long[3];long edgeTime=0;
+        for(ShiftSegments.Part part:ShiftSegments.of(split,d,plan.to+15*m)){
+            check(part.start>=edgeTime && part.end>part.start,"ordered timeline");
+            edgeTime=part.end;segments[part.kind]+=part.end-part.start;
+        }
+        check(segments[0]==465*m && segments[1]==25*m && segments[2]==65*m,"timeline categories incl field extension");
+        check(segments[0]+segments[1]==AttendanceStats.workMillis(split,d,plan.to+15*m),"timeline agrees with work");
+        check(ShiftSegments.of(null,d,plan.to).isEmpty(),"no punches");
+        check(ShiftSegments.duration(7*H+40*m).equals("07:40"),"daily duration");
+        check(ShiftSegments.duration(165*H+10*m).equals("165:10"),"month duration over 24h");
+        LocalDate first=LocalDate.of(2026,3,1);
+        check(ShiftSegments.weekIndex(first,first)==0&&ShiftSegments.weekIndex(first,first.plusDays(1))==1,"Sunday rollover");
+        check(ShiftSegments.weekIndex(first,first.plusDays(30))==5,"six-week month");
+        byte[] minutes=new byte[1440];ShiftSegments.paintDay(minutes,-240,480,true);
+        ShiftSegments.paintDay(minutes,420,540,false);ShiftSegments.paintDay(minutes,1320,1650,true);
+        check(minutes[0]==2 && minutes[479]==2 && minutes[480]==1 && minutes[539]==1 && minutes[540]==0,"overnight clipped and overlap not double-counted");
+        check(minutes[1319]==0&&minutes[1439]==2,"midnight clipping");
+        DateWindow unbounded=new DateWindow(null,null);
+        check(unbounded.allows(LocalDate.of(2024,2,29)),"leap date is selectable");
+        check(DateWindow.weeks(YearMonth.of(2021,2))==4,"four week February");
+        check(DateWindow.weeks(YearMonth.of(2026,3))==6,"six rows for March");
+        check(DateWindow.leading(YearMonth.of(2026,12))==1,"December 2026 starts Tuesday");
+        LocalDate periodFirst=LocalDate.of(2026,12,29), periodEnd=LocalDate.of(2027,1,29);
+        DateWindow pickerRange=new DateWindow(periodFirst,periodEnd);
+        check(!pickerRange.allows(periodFirst.minusDays(1)) && pickerRange.allows(periodFirst),"income period includes first date");
+        check(!pickerRange.allows(periodEnd) && pickerRange.allows(periodEnd.minusDays(1)),"income period excludes next period");
+        check(pickerRange.allows(YearMonth.of(2026,12)) && pickerRange.allows(YearMonth.of(2027,1)),"allow both partial months");
+        check(!pickerRange.allows(YearMonth.of(2026,11)) && !pickerRange.allows(YearMonth.of(2027,2)),"disable adjacent months");
+        DateWindow oneYear=new DateWindow(LocalDate.of(2026,1,1),LocalDate.of(2027,1,1));
+        check(!oneYear.allows(2025) && oneYear.allows(2026) && !oneYear.allows(2027),"year boundary");
+        check(ReleaseCheck.compare("v2.0.0","2.0.0")==0,"stable installed");
+        check(ReleaseCheck.compare("v2.0.0","2.0.0-beta6")>0,"beta moves to stable");
+        check(ReleaseCheck.compare("v2.10.0","2.9.9")>0,"numeric update order");
+        check(ReleaseCheck.compare("v2.0.1","2.0.0")>0,"patch release");
+        check(ReleaseCheck.compare("v1.9.9","2.0.0")<0,"no downgrade");
+        check(ReleaseCheck.parse(ReleaseCheck.page("v2.1.0")).equals("v2.1.0"),"release redirect");
+        check(ReleaseCheck.apk("v2.0.1").equals(ReleaseCheck.PROJECT+"/releases/download/v2.0.1/BanXiaoYu.apk"),"fixed download destination");
+        for(String bad:new String[]{"v2.1.0-beta1","v3","v3.0.0/extra","v2.0.0?redirect=1","latest",""}){
+            try{ReleaseCheck.parse(ReleaseCheck.PROJECT+"/releases/tag/"+bad);check(false,"tag validation");}
+            catch(IllegalArgumentException expected){check(true,"reject unsupported tag");}
+        }
+        try{ReleaseCheck.parse("https://example.com/releases/tag/v9.0.0");check(false,"wrong release host");}
+        catch(IllegalArgumentException expected){check(true,"reject untrusted destination");}
         System.out.println("PASS: "+cases+" cases");
     }
 }
