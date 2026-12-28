@@ -1,6 +1,6 @@
 # 班小屿（BanXiaoYu）
 
-班小屿（原名「倒班闹钟」，仓库名保留 `ShiftAlarm`）是一款按班次叫醒、记录出勤和统计工时的 Android 应用。
+班小屿（BanXiaoYu，原名「倒班闹钟」）是一款按班次叫醒、记录出勤和统计工时的 Android 应用。
 
 应用使用日历、朝阳和小鲸鱼组成的新图标，桌面名称、启动页、提醒和「关于」页面统一为「班小屿」。包名保持 `com.cindy.shiftalarm`，沿用原有签名证书，可直接覆盖旧版本并保留现有数据。
 
@@ -10,10 +10,10 @@
 
 ## 直接下载
 
-- [最新正式版下载](https://github.com/wixxm/ShiftAlarm/releases/latest)
-- [v2.0.0 安装包 BanXiaoYu.apk](https://github.com/wixxm/ShiftAlarm/releases/download/v2.0.0/BanXiaoYu.apk)
-- 当前版本：**2.0.0**（versionCode 29），安装包约 783 KB
-- 历史版本与更新记录：[Releases](https://github.com/wixxm/ShiftAlarm/releases)
+- [最新正式版下载](https://github.com/wixxm/BanXiaoYu/releases/latest)
+- [v2.0.1 安装包 BanXiaoYu.apk](https://github.com/wixxm/BanXiaoYu/releases/download/v2.0.1/BanXiaoYu.apk)
+- 当前版本：**2.0.1**（versionCode 30），安装包约 783 KB
+- 历史版本与更新记录：[Releases](https://github.com/wixxm/BanXiaoYu/releases)
 
 > 正式版为了兼容覆盖升级，沿用早期版本的签名证书（系统显示为 `Android Debug`）。如果之后自己重新编译，生成的本地调试证书签名不同，需要先卸载旧版再安装自己构建的版本。
 

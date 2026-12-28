@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /** Read only the public latest-release redirect. No credentials, device IDs or user data. */
 final class ReleaseCheck {
-    static final String PROJECT="https://github.com/wixxm/ShiftAlarm";
+    static final String PROJECT="https://github.com/wixxm/BanXiaoYu";
     static final String LATEST=PROJECT+"/releases/latest";
     private static final String TAG=PROJECT+"/releases/tag/";
     private static final Pattern VERSION=Pattern.compile("v?([0-9]{1,9})[.]([0-9]{1,9})[.]([0-9]{1,9})(?:-([a-zA-Z0-9.-]+))?");

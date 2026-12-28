@@ -109,10 +109,13 @@ public final class InfoActivity extends Activity {
         row.addView(checkButton,lp(dp(103),-2));b.addView(row);
         body.addView(spacer(this,19));body.addView(tv(this,"更新记录",17,INK,2));
         b=box();b.setPadding(dp(16),0,dp(16),0);
-        release(b,Trace.version(this),"班小屿 · 首个正式版",new String[]{
+        release(b,Trace.version(this),"仓库更名与下载链接更新",new String[]{
+            "项目地址更新为 github.com/wixxm/BanXiaoYu。",
+            "「检查更新」与下载链接同步指向新仓库，其余功能不变。"},true);
+        release(b,"2.0.0","班小屿 · 首个正式版",new String[]{
             "使用小鲸鱼图标，统一桌面、启动页、提醒和应用内名称。",
             "新增手动检查更新。可以先查看新版说明，再决定是否下载。",
-            "保留排班、闹钟、考勤、智能模式和本地日志设置。"},true);
+            "保留排班、闹钟、考勤、智能模式和本地日志设置。"},false);
         release(b,"2.0.0 Beta 6","小鲸鱼与班次日历",new String[]{
             "日历上的朝阳和小鲸鱼取自海岸主题，适配圆形与单色桌面图标。"},false);
         release(b,"2.0.0 Beta 5","海岸主题图标试用版",new String[]{
