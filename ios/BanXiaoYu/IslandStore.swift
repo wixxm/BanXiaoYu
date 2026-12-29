@@ -29,11 +29,14 @@ struct Archive: Codable {
         if plan.track != oldValue.track { engine = TrackingEngine(); configureLocation() }
         if plan.rule != oldValue.rule || plan.dutyNotice != oldValue.dutyNotice { refreshNotices() }
         if plan.sync || oldValue.sync { requestSync() }
+        if plan.track.automatic && plan.track == oldValue.track && (plan.cycle != oldValue.cycle || plan.anchor != oldValue.anchor || plan.overrides != oldValue.overrides || plan.types != oldValue.types || plan.rule != oldValue.rule) { configureLocation() }
     } }
     @Published var book: Journal { didSet { persist() } }
     @Published var debug: Diagnostics { didSet { persist() } }
     @Published var logs = [LogLine]()
     @Published var message: String?
+    @Published var questions = 0
+    @Published var checkAt: Date?
     @Published var pending: [Alarm] = []
     @Published var alarmStatus = "尚未开启自动登记"
     @Published var syncing = false
@@ -156,7 +159,7 @@ struct Archive: Codable {
         do {
             try await WakeService.authorize()
             let sound = (try? Tone.sound(plan)) ?? ""
-            _ = try await WakeService.install(Wake(date:Date().addingTimeInterval(15),title:"测试响铃",lead:0),sound:sound,snooze:plan.snooze)
+            _ = try await WakeService.install(Wake(date:Date().addingTimeInterval(15),title:"测试响铃",lead:0),sound:sound,snooze:plan.snooze,questions:plan.questions)
             refreshAlarms(); message = "测试闹钟已登记，请锁屏等待 15 秒。"
         } catch { message = error.localizedDescription }
     }
@@ -193,7 +196,7 @@ struct Archive: Codable {
     }
     func configureLocation() {
         guard !Self.demo,!locked else { return }
-        next?.invalidate(); motion.stopAccelerometerUpdates(); activeMotion = false; engine = TrackingEngine()
+        next?.invalidate(); checkAt = nil; motion.stopAccelerometerUpdates(); activeMotion = false; engine = TrackingEngine()
         locator.stopMonitoringSignificantLocationChanges(); locator.stopUpdatingLocation()
         for region in locator.monitoredRegions { locator.stopMonitoring(for:region) }
         guard canLocate,plan.track.automatic,let c = plan.track.company else { locationStatus = "未开启自动考勤"; return }
@@ -214,6 +217,7 @@ struct Archive: Codable {
     }
     func scheduleCheck(_ after: TimeInterval) {
         next?.invalidate(); guard plan.track.automatic else { return }
+        checkAt = Date().addingTimeInterval(max(5,after))
         next = Timer.scheduledTimer(withTimeInterval:max(5,after),repeats:false) { [weak self] _ in
             Task { @MainActor in self?.locate(); self?.scheduleCheck(60) }
         }
@@ -265,8 +269,10 @@ struct Archive: Codable {
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:"attendance",content:content,trigger:nil)) { _ in }
             }
         }
-        locator.distanceFilter = engine.nextDelay <= 30 ? 10 : 75
-        locator.desiredAccuracy = engine.nextDelay >= 900 ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyNearestTenMeters
+        let shift = plan.assignment(book.displayDay(clock,plan))
+        let nearWork = shift.working && shift.start.timeIntervalSince(clock) < 14400 && clock.timeIntervalSince(shift.end) < 21600
+        locator.distanceFilter = nearWork ? (engine.nextDelay <= 30 ? 10 : 75) : 500
+        locator.desiredAccuracy = nearWork ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyKilometer
         motionWatch(); scheduleCheck(engine.nextDelay)
     }
     func punch(_ kind: Activity) {

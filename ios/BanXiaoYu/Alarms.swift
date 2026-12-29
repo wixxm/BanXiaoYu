@@ -69,9 +69,11 @@ extension Island {
             VStack(spacing:12) {
                 Button { panel = .tones } label: { LabeledContent("闹钟铃声",value:(Tone.names[plan.tone] ?? "系统")+" ›") }
                 Picker("渐强",selection:$store.plan.intensity) { Text("温和").tag(0); Text("标准").tag(1); Text("强力").tag(2) }.pickerStyle(.segmented)
+                Text(["直接关闭","关闭后进入 1 道清醒确认题","关闭后连续答对 3 题"][plan.intensity]).font(.footnote)
+                if plan.questions > 0 { Button("试答清醒题") { store.questions = plan.questions } }
                 Toggle("允许小睡 5 分钟",isOn:$store.plan.snooze)
                 Button("15 秒后测试响铃") { testConfirm = true }.buttonStyle(.bordered).disabled(IslandStore.demo)
-                Text("渐强作用于提示音文件。最终音量、振动和锁屏界面由 iOS 控制。").font(.caption).foregroundStyle(.secondary)
+                Text("渐强作用于提示音文件。最终音量、振动和锁屏由 iOS 控制。清醒题不会阻止系统关闭闹钟。").font(.caption).foregroundStyle(.secondary)
             }
         }.alert("创建一次真实测试闹钟？",isPresented:$testConfirm) { Button("取消",role:.cancel) {}; Button("开始测试") { Task { await store.testAlarm() } } }
         Frost {
@@ -127,5 +129,32 @@ extension Island {
                 store.plan.tone = "custom"; if plan.sync { store.requestSync() }
             } catch { store.message = error.localizedDescription }
         }
+    }
+}
+
+
+struct WakeQuiz: View {
+    let needed: Int
+    let done: () -> Void
+    @State private var correct = 0
+    @State private var first = Int.random(in:11...19)
+    @State private var second = Int.random(in:3...9)
+    @State private var answer = ""
+    @State private var feedback = ""
+    var body: some View {
+        VStack(spacing:22) {
+            Image(systemName:"sunrise.fill").font(.largeTitle).foregroundStyle(.orange)
+            Text("清醒确认 · 第 \(correct+1) / \(needed) 题").font(.headline)
+            Text("\(first) + \(second) = ?").font(.largeTitle.bold())
+            TextField("答案",text:$answer).keyboardType(.numberPad).multilineTextAlignment(.center).font(.title)
+            Button("确认答案") {
+                if Int(answer) == first + second {
+                    if correct + 1 >= needed { done(); return }
+                    correct += 1; feedback = "回答正确，继续下一题"
+                } else { correct = 0; feedback = "再试一次" }
+                first = Int.random(in:11...19); second = Int.random(in:3...9); answer = ""
+            }.buttonStyle(.borderedProminent).disabled(answer.isEmpty)
+            Text(feedback); Button("退出练习",action:done).font(.footnote)
+        }.padding(24)
     }
 }

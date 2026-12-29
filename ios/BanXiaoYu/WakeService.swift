@@ -78,16 +78,28 @@ enum AlarmIssue: LocalizedError {
         }
     }
 }
+struct ConfirmWake: LiveActivityIntent {
+    static var title: LocalizedStringResource = "起床确认"
+    static var openAppWhenRun: Bool = true
+    @Parameter(title:"题数") var count: Int
+    init() {}
+    init(count: Int) { self.count = count }
+    @MainActor func perform() async throws -> some IntentResult {
+        IslandStore.shared.questions = count
+        return .result()
+    }
+}
 struct FiveMore: LiveActivityIntent {
     static var title: LocalizedStringResource = "小睡 5 分钟"
     static var openAppWhenRun: Bool = false
     @Parameter(title:"闹钟") var identifier: String
     @Parameter(title:"声音") var sound: String
+    @Parameter(title:"题数") var count: Int
     init() {}
-    init(id: UUID, sound: String) { self.identifier = id.uuidString; self.sound = sound }
+    init(id: UUID, sound: String,count: Int) { self.identifier = id.uuidString; self.sound = sound; self.count = count }
     @MainActor func perform() async throws -> some IntentResult {
         let next = Wake(date:Date().addingTimeInterval(300),title:"小睡结束",lead:0)
-        _ = try await WakeService.install(next,sound:sound,snooze:true)
+        _ = try await WakeService.install(next,sound:sound,snooze:true,questions:count)
         if let id = UUID(uuidString:identifier) { try? AlarmManager.shared.stop(id:id) }
         return .result()
     }
@@ -95,6 +107,7 @@ struct FiveMore: LiveActivityIntent {
 private struct ShiftMetadata: AlarmMetadata { let name: String }
 struct Registered: Codable, Equatable {
     let wake: Wake, sound: String, snooze: Bool
+    var questions: Int?
 }
 @MainActor enum WakeService {
     static let manager = AlarmManager.shared
@@ -105,15 +118,16 @@ struct Registered: Codable, Equatable {
     static func authorize() async throws {
         guard try await manager.requestAuthorization() == .authorized else { throw AlarmIssue.denied }
     }
-    static func install(_ w: Wake,sound: String,snooze: Bool) async throws -> UUID {
+    static func install(_ w: Wake,sound: String,snooze: Bool,questions: Int) async throws -> UUID {
         guard w.date > Date() else { throw AlarmIssue.past }
         let id = UUID()
         let stop = AlarmButton(text:"关闭",textColor:.white,systemImageName:"stop.circle")
         let later = AlarmButton(text:"小睡 5 分钟",textColor:.white,systemImageName:"zzz")
         let alert = AlarmPresentation.Alert(title:"班小屿 · \(w.title)",stopButton:stop,secondaryButton:snooze ? later : nil,secondaryButtonBehavior:snooze ? .custom : nil)
         let attrs = AlarmAttributes<ShiftMetadata>(presentation:AlarmPresentation(alert:alert),metadata:ShiftMetadata(name:w.title),tintColor:.teal)
-        let intent: FiveMore? = snooze ? FiveMore(id:id,sound:sound) : nil
-        let config = AlarmManager.AlarmConfiguration<ShiftMetadata>.alarm(schedule:.fixed(w.date),attributes:attrs,secondaryIntent:intent,sound:sound.isEmpty ? .default : .named(sound))
+        let intent: FiveMore? = snooze ? FiveMore(id:id,sound:sound,count:questions) : nil
+        let confirm: ConfirmWake? = questions > 0 ? ConfirmWake(count:questions) : nil
+        let config = AlarmManager.AlarmConfiguration<ShiftMetadata>.alarm(schedule:.fixed(w.date),attributes:attrs,stopIntent:confirm,secondaryIntent:intent,sound:sound.isEmpty ? .default : .named(sound))
         _ = try await manager.schedule(id:id,configuration:config)
         return id
     }
@@ -122,23 +136,25 @@ struct Registered: Codable, Equatable {
         let sound = (try? Tone.sound(plan)) ?? ""
         let active = try manager.alarms.map(\.id)
         var existing = saved.filter { active.contains($0.key) }
-        let target = desired.map { Registered(wake:$0,sound:sound,snooze:plan.snooze) }
+        let target = desired.map { Registered(wake:$0,sound:sound,snooze:plan.snooze,questions:plan.questions) }
         // Limit changes to this client's managed alarms. Manual tests, legacy one-shots and snoozes stay independent.
+        saved = existing
+        // Keep the old wake while registering replacements. A scheduling error must not erase all wake-ups.
+        for item in target where !existing.values.contains(item) {
+            if item.wake.date <= Date() { continue }
+            let id = try await install(item.wake,sound:sound,snooze:item.snooze,questions:plan.questions)
+            existing[id] = item; saved = existing
+        }
         for (id,old) in existing where !target.contains(old) {
             if old.wake.date > Date() { try manager.cancel(id:id) }
             existing[id] = nil; saved = existing
-        }
-        saved = existing
-        for item in target where !existing.values.contains(item) {
-            if item.wake.date <= Date() { continue }
-            let id = try await install(item.wake,sound:sound,snooze:item.snooze)
-            existing[id] = item; saved = existing
         }
         return existing.count
     }
     static func notices(_ plan: Roster) async throws {
         let center = UNUserNotificationCenter.current()
         let existing = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("duty-") }
+        try Task.checkCancellation()
         center.removePendingNotificationRequests(withIdentifiers:existing)
         guard plan.dutyOn,plan.dutyNotice,plan.task.work else { return }
         let permission = await center.notificationSettings().authorizationStatus
@@ -151,6 +167,7 @@ struct Registered: Codable, Equatable {
             if end <= Date() { continue }
             let content = UNMutableNotificationContent(); content.title = s.name; content.body = "值班结束 · " + Clock.time(end)
             let trigger = UNCalendarNotificationTrigger(dateMatching: Clock.cal.dateComponents([.year,.month,.day,.hour,.minute],from:end), repeats:false)
+            try Task.checkCancellation()
             try await center.add(UNNotificationRequest(identifier:"duty-"+Clock.key(d),content:content,trigger:trigger))
             n += 1; if n == 8 { break }
         }

@@ -153,6 +153,7 @@ struct Roster: Codable, Equatable {
     var leads: [String:Int] = [:]
     var skipped: Date?
     var sync = false, snooze = true, tone = "dawn", intensity = 1
+    var questions: Int { [0,1,3][intensity] }
     var track = Tracking()
     var settlement = 1
     var history: [String:DutyRule] = [:]
@@ -184,6 +185,7 @@ struct Roster: Codable, Equatable {
     func next(_ now: Date, count: Int = 1, lunch: Wake? = nil) -> [Wake] {
         var list = [Wake]()
         if let w = lunch, w.date > now, w.date != skipped { list.append(w) }
+        if !enabled && !restWake { return list }
         for n in 0...400 {
             if list.count >= count + 2 { break }
             let d = Clock.day(now,n), a = assignment(d)

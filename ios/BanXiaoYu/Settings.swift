@@ -18,6 +18,11 @@ struct PlaceEditor: View {
     var body: some View {
         Form {
             Section(home ? "仅用于午休与返岗" : "到达工作地点时设置") {
+                if let p = draft {
+                    DisclosureGroup("所选位置 · 查看坐标") {
+                        Text(String(format:"%.5f, %.5f",p.lat,p.lon)).monospacedDigit().privacySensitive()
+                    }
+                }
                 Button("获取当前位置") { store.locate(manual:true) }
                 if let loc = store.fix {
                     Text("\(Clock.time(loc.timestamp)) · 精度约 \(Int(loc.horizontalAccuracy)) 米")
@@ -45,6 +50,12 @@ struct PlaceEditor: View {
                     })).disabled(store.plan.track.company == nil || IslandStore.demo)
                     Toggle("智能模式",isOn:$store.plan.track.smart)
                     Text(store.locationStatus)
+                    if let at = store.checkAt { LabeledContent("下次计划复查",value:Clock.time(at)) }
+                    DisclosureGroup("今日定位计划") {
+                        let a = store.plan.assignment(store.day)
+                        Text(a.working ? "当班 " + Clock.time(a.start)+" – "+Clock.stamp(a.end,relativeTo:a.day) : "无工作班")
+                        Text("开班后的前 5 分钟内未到岗时，每 30 秒尝试复查。班中通常每 30 分钟复查，运动或靠近边界时增加检查。外出前 20 分钟约每 2 分钟，之后每 5 分钟，远离 1 公里后每 12 分钟。系统可能推迟执行。")
+                    }
                     Text("先保存公司地点，再开启自动考勤。智能模式利用运动和围栏触发检查。班中进出须有相隔至少 15 秒、最多 2 分钟的两次有效定位，以首次时间记账。")
                     Text("后台需要始终允许与精确位置。系统可能延迟或暂停更新，强制退出后请重新打开。可在每日统计修正误记。")
                     Button("请求后台权限") { store.authorizeBackground() }
@@ -142,6 +153,18 @@ extension Island {
         Frost {
             VStack(spacing:15) {
                 option("权限与运行状态","",.status); Divider();option("诊断日志",store.debug.on ? "开启" : "关闭",.logs);Divider();option("关于班小屿","检查更新",.about)
+            }
+        }
+        let recent = store.book.days.keys.sorted(by:>).compactMap { Clock.parse($0) }.filter { !store.book[$0].raw.events.isEmpty }.prefix(8)
+        if !recent.isEmpty {
+            Frost {
+                VStack(alignment:.leading,spacing:12) {
+                    Text("最近考勤").font(.headline)
+                    ForEach(Array(recent),id:\.self) { d in
+                        let h = store.book.hours(d,plan,now)
+                        Button { report(d) } label: { LabeledContent(Clock.label(d)+" · "+h.status,value:Clock.hm(h.total)+" ›") }
+                    }
+                }
             }
         }
         if IslandStore.demo { Text("模拟器示例模式 · 不写入真实考勤").font(.caption) }

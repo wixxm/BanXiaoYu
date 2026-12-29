@@ -77,6 +77,10 @@ struct Island: View {
         }
         .tint(tint).preferredColorScheme(night ? .dark : .light)
         .environment(\.locale,Locale(identifier:"zh_CN"))
+        .onChange(of:store.questions) { _,n in if n > 0 { panel = nil } }
+        .fullScreenCover(isPresented:Binding(get:{store.questions > 0},set:{if !$0 { store.questions = 0 }})) {
+            WakeQuiz(needed:store.questions) { store.questions = 0 }
+        }
         .sheet(item:$panel) { item in
             NavigationStack {
                 sheetContent(item).toolbar {

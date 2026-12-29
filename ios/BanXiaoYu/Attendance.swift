@@ -103,7 +103,7 @@ struct Journal: Codable {
     func displayDay(_ now: Date, _ plan: Roster) -> Date {
         if let key = active, let d = Clock.parse(key), let r = days[key]?.record,
            let t = r.events.first?.time, now.timeIntervalSince(t) < 86400, !r.excluded, r.last != .end,
-           now < plan.assignment(d).end.addingTimeInterval(7200) { return d }
+           now < plan.assignment(d).end.addingTimeInterval(21600) { return d }
         return plan.activeDay(now)
     }
     func hours(_ d: Date,_ plan: Roster,_ now: Date) -> Hours { Hours(d,plan,self[d],now) }
@@ -184,6 +184,7 @@ struct TrackingEngine {
     var evidence = Evidence()
     var nextDelay: TimeInterval = 300
     var leftHome = false
+    var shiftKey: String?
     var burstUntil = Date.distantPast, cooldown = Date.distantPast
     mutating func movement(at time: Date, near: Bool = false) {
         if time < cooldown { return }
@@ -196,13 +197,15 @@ struct TrackingEngine {
         let active = book.active.flatMap(Clock.parse)
         let current = active.flatMap { d -> Date? in
             guard let first = book[d].raw.events.first, now.timeIntervalSince(first.time) < 86400,
-                  book[d].raw.last != .end, now < plan.assignment(d).end.addingTimeInterval(7200) else { return nil }
+                  book[d].raw.last != .end, now < plan.assignment(d).end.addingTimeInterval(21600) else { return nil }
             if book[d].raw.last != .inside, now >= plan.assignment(d).end, plan.arrivalDay(now) != d { return nil }
             return d
         }
-        guard let d = current ?? plan.arrivalDay(fix) else { nextDelay = 900; return nil }
+        guard let d = current ?? plan.arrivalDay(fix) else { nextDelay = 900; evidence = Evidence(); leftHome = false; return nil }
+        if shiftKey != Clock.key(d) { shiftKey = Clock.key(d); evidence = Evidence(); leftHome = false }
         let a = plan.assignment(d), r = book[d].raw
-        if r.last == .end || book[d].correction != nil { return nil }
+        if r.last == .end || book[d].correction != nil { nextDelay = 900; return nil }
+        if r.events.isEmpty && a.start.timeIntervalSince(fix) > 14400 { nextDelay = min(1800,a.start.timeIntervalSince(fix)); return nil }
         let previous: Bool? = r.events.isEmpty ? nil : r.last == .inside
         let near = abs(distance - Double(c.radius)) <= max(25,min(100,Double(c.radius)*0.4))
         if track.smart && near { movement(at:now,near:true) }
@@ -211,14 +214,19 @@ struct TrackingEngine {
             let age = now.timeIntervalSince(a.start)
             let state = book[d].raw
             if evidence.candidate != nil || (age >= 0 && age < 300 && state.events.isEmpty) || now < burstUntil { nextDelay = 30 }
-            else if state.last == .away || state.last == .lunch {
+            else if state.last == .lunch,let window = track.window(a) {
+                let wake = window.end.addingTimeInterval(-Double(track.lead*60))
+                if now < wake { nextDelay = min(600,wake.timeIntervalSince(now)) }
+                else { nextDelay = now.timeIntervalSince(wake) < 1200 ? 120 : 600 }
+            }
+            else if state.last == .away {
                 let elapsed = now.timeIntervalSince(state.events.last!.time)
                 nextDelay = distance > Double(c.radius+1000) && state.last != .lunch ? 720 : (elapsed < 1200 ? 120 : 300)
-            } else if now >= a.end.addingTimeInterval(-300) { nextDelay = 60 }
+            } else if now >= a.end.addingTimeInterval(-300) { nextDelay = now.timeIntervalSince(a.end) > 1800 ? 600 : 60 }
             else if state.events.isEmpty { nextDelay = min(1800,max(30,([0,600,1200,1800].first { Double($0) > age }.map(Double.init) ?? (age+1800))-age)) }
             else { nextDelay = 1800 }
             if let t = track.window(a) {
-                if now >= t.start && now <= t.end.addingTimeInterval(1200) { nextDelay = min(nextDelay,120) }
+                if state.last != .lunch && now >= t.start && now <= t.end.addingTimeInterval(1200) { nextDelay = min(nextDelay,120) }
                 if now < t.start { nextDelay = min(nextDelay,t.start.timeIntervalSince(now)) }
             }
             if now < a.end { nextDelay = min(nextDelay,max(15,a.end.timeIntervalSince(now))) }
