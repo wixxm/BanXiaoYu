@@ -95,10 +95,11 @@ struct Island: View {
     func edit(_ d: Date) { focus = d; panel = .edit }
     func report(_ d: Date) { focus = d; summary = false; panel = nil; tab = 3 }
     func page<C: View>(home: Bool = false, @ViewBuilder content: () -> C) -> some View {
-        GeometryReader { proxy in
+        let pageContent = content()
+        return GeometryReader { proxy in
             let width = proxy.size.width
             ScrollView {
-                VStack(spacing: 13) { content() }
+                VStack(spacing: 13) { pageContent }
                     .padding(.horizontal, 16).padding(.bottom, 32)
                     .frame(width: width)
                     .background(alignment: .top) {
