@@ -1,0 +1,14 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+output="$(mktemp -d)"
+xcodebuild -version
+xcrun swiftc BanXiaoYu/Roster.swift Tests/main.swift -o "$output/tests"
+TZ=Asia/Shanghai "$output/tests"
+TZ=America/New_York "$output/tests"
+xcodebuild -scheme BanXiaoYu -project BanXiaoYu.xcodeproj -configuration Debug \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath "$output/build" CODE_SIGNING_ALLOWED=NO build
+app="$output/build/Build/Products/Debug-iphonesimulator/BanXiaoYu.app"
+test -x "$app/BanXiaoYu"
+printf 'Simulator app: %s\n' "$app"

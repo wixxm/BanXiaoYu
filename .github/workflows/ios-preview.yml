@@ -1,0 +1,27 @@
+name: BanXiaoYu iOS preview
+on:
+  push:
+    branches: ['preview/ios-0.1']
+    paths: ['ios/**', '.github/workflows/ios-preview.yml']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check roster and compile for iOS Simulator
+        id: build
+        run: bash ios/verify.sh
+      - name: Launch the sample on iPhone Simulator
+        run: bash ios/preview.sh "${{ steps.build.outputs.app }}"
+      - name: Save native previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphone-previews
+          path: previews/*.png
+          if-no-files-found: error
+          retention-days: 7
