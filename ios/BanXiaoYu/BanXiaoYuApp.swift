@@ -1,8 +1,10 @@
 import SwiftUI
 import AlarmKit
+import UIKit
 
 @main
 struct BanXiaoYuApp: App {
+    @UIApplicationDelegateAdaptor(IslandDelegate.self) var delegate
     var body: some Scene { WindowGroup { Island() } }
 }
 
@@ -26,74 +28,101 @@ struct Frost<Content: View>: View {
     }
 }
 
+
+final class IslandDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
+        _ = IslandStore.shared
+        return true
+    }
+}
+let colors: [Color] = [.red,.orange,.green,.sea,.blue,.indigo,.purple,.pink,.brown,.gray]
+let shades: [Color] = [.mintBay,.blue,.orange,Color(red:0.67,green:0.75,blue:0.83)]
+func minutePicker(_ label: String,_ minute: Binding<Int>) -> some View {
+    DatePicker(label,selection: Binding(get:{ Clock.at(Clock.sample,minute.wrappedValue) },set:{ minute.wrappedValue = Clock.minute($0) }),displayedComponents:.hourAndMinute)
+        .environment(\.locale,Locale(identifier:"zh_CN"))
+}
 struct Island: View {
+    @ObservedObject var store = IslandStore.shared
     @AppStorage("night") var night = false
-    @AppStorage("liveMode") var live = false
     @Environment(\.scenePhase) var scene
-    @State var plan = (UserDefaults.standard.data(forKey: "roster.v1").flatMap { try? JSONDecoder().decode(Roster.self, from: $0) }) ?? Roster()
-    #if targetEnvironment(simulator)
     @State var tab = Int(ProcessInfo.processInfo.environment["BXY_PREVIEW_TAB"] ?? "0") ?? 0
-    #else
-    @State var tab = 0
-    #endif
-    @State var focus = Clock.sample
-    @State var displayedMonth = Clock.month(Clock.sample)
-    @State var summary = false
+    @State var focus = IslandStore.demo ? Clock.sample : Date()
+    @State var displayedMonth = Clock.month(IslandStore.demo ? Clock.sample : Date())
+    @State var summary = 0
+    @State var period = 1
+    @State var filter = 0
     @State var panel: Panel?
-    @State var skipConfirmation: Wake?
-    @State var registerConfirmation: Wake?
-    @State var pending: [Alarm] = []
-    @State var problem: String?
-    @State var busy = false
-    @State var tick = Date()
-    enum Panel: Int, Identifiable { case edit, rotation, date, about; var id: Int { rawValue } }
-    var now: Date { live ? tick : Clock.sample }
+    @State var skip: Wake?
+    @State var importing = false
+    @State var alarmConfirm = false
+    @State var removeTone = false
+    @State var testConfirm = false
+    @State var showSleep = false
+    enum Panel: Int,Identifiable {
+        case edit, change, cycle, shifts, rotation, date, correction, payment, location, home, lunch, logs, about, alerts, tones, status, settlement
+        var id: Int { rawValue }
+    }
+    var plan: Roster { store.plan }
+    var now: Date { store.now }
     var tint: Color { night ? .mint : .sea }
+    func edit(_ d: Date) { focus = d; panel = .edit }
+    func report(_ d: Date) { focus = d; summary = 0; panel = nil; tab = 3 }
     var body: some View {
-        TabView(selection: $tab) {
-            Tab("今天", systemImage: "house.fill", value: 0) { page(home: true) { homeContent } }
-            Tab("排班", systemImage: "calendar", value: 1) { page { scheduleContent } }
-            Tab("闹钟", systemImage: "alarm.fill", value: 2) { page { alarmContent } }
-            Tab("统计", systemImage: "chart.bar.fill", value: 3) { page { reportContent } }
-            Tab("我的", systemImage: "person.fill", value: 4) { page { profileContent } }
+        TabView(selection:$tab) {
+            Tab("今天",systemImage:"house.fill",value:0) { page(home:true) { homeContent } }
+            Tab("排班",systemImage:"calendar",value:1) { page { scheduleContent } }
+            Tab("闹钟",systemImage:"alarm.fill",value:2) { page { alarmContent } }
+            Tab("统计",systemImage:"chart.bar.fill",value:3) { page { reportContent } }
+            Tab("我的",systemImage:"person.fill",value:4) { page { profileContent } }
         }
         .tint(tint).preferredColorScheme(night ? .dark : .light)
-        .sheet(item: $panel) { item in sheetContent(item).presentationDetents([.medium, .large]).presentationDragIndicator(.visible) }
-        .onAppear { restart() }
-        .onChange(of: live) { _, _ in restart() }
-        .onChange(of: scene) { _, phase in if phase == .active { tick = Date(); checkAlarms() } }
-        .onChange(of: tab) { _, index in if index == 2 { checkAlarms() } }
-        .task(id: live && scene == .active) {
-            guard live && scene == .active else { return }
+        .environment(\.locale,Locale(identifier:"zh_CN"))
+        .sheet(item:$panel) { item in
+            NavigationStack {
+                sheetContent(item).toolbar {
+                    ToolbarItem(placement:.cancellationAction) { Button("关闭") { panel = nil } }
+                }
+            }.presentationDragIndicator(.visible).environment(\.locale,Locale(identifier:"zh_CN"))
+                .alert("班小屿",isPresented:visible($store.message)) { Button("知道了") {} } message: { Text(store.message ?? "") }
+        }
+        .onChange(of:scene) { _,phase in if phase == .active { store.refresh() } }
+        .onChange(of:tab) { _,i in if i == 2 { store.refreshAlarms() } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in store.refresh() }
+        .task(id:scene) {
+            guard scene == .active,!IslandStore.demo else { return }
             while !Task.isCancelled {
-                tick = Date()
-                let delay = 60 - Clock.cal.component(.second, from: tick)
-                try? await Task.sleep(for: .seconds(delay))
+                store.clock = Date()
+                let delay = 60 - Clock.cal.component(.second,from:now)
+                try? await Task.sleep(for:.seconds(delay))
+                if Task.isCancelled { return }
+                if Clock.minute(Date()) % 60 == 0 { store.refresh() }
             }
         }
-        .alert("跳过这一次叫醒？", isPresented: visible($skipConfirmation), presenting: skipConfirmation) { wake in
-            Button("取消", role: .cancel) {}
-            Button("跳过") { plan.skipped = wake.date; save() }
-        } message: { wake in Text("\(Clock.label(wake.date)) \(Clock.time(wake.date)) · 只改变班表预估，不会取消已登记的系统闹钟。") }
-        .alert("登记一次系统闹钟？", isPresented: visible($registerConfirmation), presenting: registerConfirmation) { wake in
-            Button("取消", role: .cancel) {}
-            Button("登记") { Task { await register(wake) } }
-        } message: { wake in Text("\(Clock.label(wake.date)) \(Clock.time(wake.date)) · \(wake.shift.name)。后续调班不会自动改动这次系统闹钟。") }
-        .alert("闹钟状态", isPresented: visible($problem)) { Button("知道了") {} } message: { Text(problem ?? "") }
+        .alert("班小屿",isPresented:Binding(get:{panel == nil && store.message != nil},set:{ if !$0 { store.message = nil } })) { Button("知道了") {} } message: { Text(store.message ?? "") }
+        .alert("跳过这次叫醒？",isPresented:visible($skip),presenting:skip) { w in
+            Button("取消",role:.cancel) {}; Button("跳过") { store.plan.skipped = w.date }
+        } message: { w in Text("\(Clock.label(w.date)) \(Clock.time(w.date)) · \(w.title)") }
     }
-    func visible<T>(_ value: Binding<T?>) -> Binding<Bool> {
-        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    func visible<T>(_ b: Binding<T?>) -> Binding<Bool> { Binding(get:{b.wrappedValue != nil},set:{if !$0 { b.wrappedValue = nil }}) }
+    @ViewBuilder func sheetContent(_ item: Panel) -> some View {
+        switch item {
+        case .cycle: CycleEditor(store:store)
+        case .shifts: TypeList(store:store)
+        case .rotation: DutyEditor(store:store)
+        case .edit,.change: dayDetail(item == .change)
+        case .date: DatePicker("查看日期",selection:$focus,displayedComponents:.date).datePickerStyle(.graphical).padding()
+        case .correction: RecordEditor(store:store, date:focus)
+        case .payment: MoneyEditor(store:store,date:focus)
+        case .location,.home: PlaceEditor(store:store, home:item == .home)
+        case .lunch: LunchEditor(store:store)
+        case .logs: LogView(store:store)
+        case .about: aboutContent
+        case .alerts: leadContent
+        case .tones: toneContent
+        case .status: statusContent
+        case .settlement: Form { Stepper("每月 \(plan.settlement) 日起算",value:$store.plan.settlement,in:1...31); Text("短月自动使用月末。") }.navigationTitle("结算周期")
+        }
     }
-    func restart() {
-        tick = Date(); focus = now; displayedMonth = Clock.month(now); summary = false
-        checkAlarms()
-    }
-    func save() {
-        if let data = try? JSONEncoder().encode(plan) { UserDefaults.standard.set(data, forKey: "roster.v1") }
-    }
-    func revise() { plan.skipped = nil; save() }
-    func edit(_ d: Date) { focus = d; panel = .edit }
-    func report(_ d: Date) { focus = d; summary = false; panel = nil; tab = 3 }
     func page<C: View>(home: Bool = false, @ViewBuilder content: () -> C) -> some View {
         let pageContent = content()
         return GeometryReader { proxy in
@@ -119,9 +148,12 @@ struct Island: View {
     func header(_ title: String) -> some View {
         HStack { Text(title).font(.largeTitle.bold()); Spacer(); theme }.padding(.horizontal, 5).padding(.top, 10)
     }
+
     var homeContent: some View {
-        let current = plan.activeDay(now), shift = plan.shift(current), countdown = plan.countdown(now)
-        return VStack(spacing: 13) {
+        let current = plan.activeDay(now), assignment = plan.assignment(current)
+        let shift = assignment.visible(now), countdown = plan.countdown(now)
+        let work = store.book.hours(store.day,plan,now)
+        return VStack(spacing:13) {
             GeometryReader { size in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -134,31 +166,59 @@ struct Island: View {
                     }.padding(.bottom, 6)
                     Button { edit(current) } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: shift == .night ? "moon.fill" : "sun.max.fill").foregroundStyle(.orange)
+                            Image(systemName: shift.night ? "moon.fill" : "sun.max.fill").foregroundStyle(.orange)
                             Text((Clock.distance(current, now) == 1 ? "昨日 · " : "") + shift.name).bold()
-                            if shift != .off { Text(shift.range) }
+                            if shift.work { Text(shift.range) }
                         }.font(.footnote).lineLimit(1).minimumScaleFactor(0.75)
                     }.buttonStyle(.glass).foregroundStyle(.primary)
                     Text(countdown.0).font(.system(size: 68, weight: .semibold, design: .rounded))
                         .monospacedDigit().tracking(-2).lineLimit(1).minimumScaleFactor(0.45)
-                        .frame(width: size.size.width * 0.56, alignment: .leading)
+                        .frame(width: size.size.width * 0.57, alignment: .leading)
                     Text(countdown.1).font(.subheadline.weight(.medium))
                 }.padding(.horizontal, 7).padding(.top, 8)
             }.frame(height: 244)
+
             alarmRow
-            if live { Frost { Text("实时时钟模式 · 尚未开启考勤记录").font(.subheadline) } }
-            else { WorkCard(date: now) { report(now) } }
+            if let duty = assignment.duty {
+                Frost { LabeledContent(duty.name,value:duty.work ? duty.range : "今日轮值").foregroundStyle(colors[duty.color]) }
+            }
+            WorkCard(hours:work) { report(store.day) }
+            punchControls(work)
             Frost {
-                VStack(spacing: 10) {
-                    HStack {
-                        Text("本周排班").font(.headline); Spacer()
-                        Button("日历 ›") { focus = now; displayedMonth = Clock.month(now); tab = 1 }.font(.subheadline)
-                    }
-                    HStack(spacing: 3) { ForEach(Clock.week(now), id: \.self) { date in tile(date, weekly: true) } }
+                VStack(spacing:10) {
+                    HStack { Text("本周排班").font(.headline); Spacer(); Button("日历 ›") { focus = now; displayedMonth = Clock.month(now); tab = 1 }.font(.subheadline) }
+                    HStack(spacing:3) { ForEach(Clock.week(now),id:\.self) { date in tile(date,weekly:true) } }
                 }
             }
-            Text(live ? "班表推算仅供参考，系统闹钟需单独登记" : "示例数据 · 2026 年 12 月 29 日 14:18 · 在「我的」切换实时时钟")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            Frost { DisclosureGroup("睡眠建议",isExpanded:$showSleep) {
+                Text(shift.night ? "夜班后尽量遮光补觉，班前可安排一次短睡。" : shift.work ? "根据下次叫醒时间预留 7 至 9 小时睡眠。" : "今天休息，尽量保持规律作息。")
+                    .font(.subheadline).padding(.top,8)
+            } }
+            if IslandStore.demo { Text("模拟器预览 · 示例数据").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+    @ViewBuilder func punchControls(_ work: Hours) -> some View {
+        if !IslandStore.demo {
+            Frost {
+                VStack(spacing:12) {
+                    if plan.track.automatic { Text(store.locationStatus).font(.footnote).foregroundStyle(.secondary) }
+                    if work.review != nil || work.entry.record.excluded || work.entry.record.last == .end {
+                        Button("核对考勤与收入") { report(work.day) }
+                    } else {
+                        HStack {
+                            switch work.entry.record.last {
+                            case nil: Button("手动到岗") { store.punch(.inside) }
+                            case .inside:
+                                Button("外出") { store.punch(.away) }; Button("午休") { store.punch(.lunch) }; Button("下班") { store.punch(.end) }
+                            case .away,.lunch,.field:
+                                Button("我已返岗") { store.punch(.inside) }
+                                if work.entry.record.last != .lunch { Button("外勤结束") { store.punch(.end) } }
+                            case .end: EmptyView()
+                            }
+                        }.buttonStyle(.bordered)
+                    }
+                }
+            }
         }
     }
 }

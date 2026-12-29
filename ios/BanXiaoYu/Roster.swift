@@ -1,19 +1,5 @@
 import Foundation
 
-enum Shift: Int, CaseIterable, Codable {
-    case day, night, off
-    var name: String { ["白班", "夜班", "休息"][rawValue] }
-    var range: String { ["08:00 – 17:30", "20:00 – 次日 08:00", "自由安排"][rawValue] }
-    var start: Int { self == .day ? 480 : 1200 }
-    var end: Int { self == .day ? 1050 : 1920 }
-}
-
-struct Wake: Identifiable, Equatable {
-    let date: Date
-    let shift: Shift
-    var id: Date { date }
-}
-
 enum Clock {
     static var cal: Calendar {
         var c = Calendar(identifier: .gregorian)
@@ -55,59 +41,193 @@ enum Clock {
     }
 }
 
-struct Roster: Codable {
-    var overrides: [String: Shift] = [:]
-    var interval = 6
-    var dutyStart = "2026-12-31"
-    var lead = 45
-    var enabled = true
-    var skipped: Date?
 
-    func shift(_ d: Date) -> Shift {
-        if let adjusted = overrides[Clock.key(d)] { return adjusted }
-        let offset = Clock.distance(Clock.sample, d)
-        let cycle: [Shift] = [.day, .day, .night, .night, .off, .off]
-        return cycle[(offset % 6 + 6) % 6]
+extension Clock {
+    static func minute(_ date: Date) -> Int { cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date) }
+    static func stamp(_ date: Date, relativeTo day: Date) -> String {
+        let n = distance(day, date)
+        return (n == 0 ? "" : n == 1 ? "次日 " : n == -1 ? "前日 " : label(date) + " ") + time(date)
     }
-    func duty(_ d: Date) -> Bool {
-        Clock.distance(Clock.parse(dutyStart) ?? Clock.sample, d) % max(1, interval) == 0
+    static func days(_ start: Date, _ end: Date) -> [Date] { (0..<max(0,distance(start,end))).map { day(start,$0) } }
+    static func boundary(_ d: Date, _ n: Int) -> Date {
+        day(month(d), min(max(1,n),cal.range(of: .day,in: .month,for: d)!.count)-1)
     }
-    func next(_ now: Date, count: Int = 1) -> [Wake] {
-        guard enabled else { return [] }
-        var result = [Wake]()
-        for n in 0...90 {
-            let d = Clock.day(now, n), s = shift(d)
-            guard s != .off else { continue }
-            let when = Clock.at(d, s.start).addingTimeInterval(Double(-lead * 60))
-            if when > now && when != skipped { result.append(Wake(date: when, shift: s)) }
-            if result.count == count { break }
+    static func period(_ focus: Date, _ kind: Int, _ settlement: Int) -> (Date, Date) {
+        if kind == 0 { let a = week(focus)[0]; return (a, day(a,7)) }
+        if kind == 2 {
+            let a = cal.date(from: cal.dateComponents([.year],from: focus))!
+            return (a,month(a,12))
         }
-        return result
-    }
-    func activeDay(_ now: Date) -> Date {
-        let prior = Clock.day(now, -1)
-        return shift(prior) == .night && now < Clock.at(prior, Shift.night.end) ? prior : Clock.day(now)
-    }
-    func countdown(_ now: Date) -> (String, String) {
-        let d = activeDay(now), s = shift(d)
-        if s == .off { return ("休息日", "好好享受今天") }
-        let start = Clock.at(d, s.start), end = Clock.at(d, s.end)
-        if now >= end { return ("已下班", "辛苦了，早点休息") }
-        let before = now < start
-        let minutes = Int(ceil((before ? start : end).timeIntervalSince(now) / 60))
-        return (Clock.hm(minutes), before ? "距上班" : "距下班")
+        if kind == 3 {
+            let n = day(focus) < boundary(focus,settlement) ? -1 : 0
+            return (boundary(month(focus,n),settlement),boundary(month(focus,n+1),settlement))
+        }
+        return (month(focus), month(focus,1))
     }
 }
 
-// Demo records are immutable. Changing the roster must not rewrite observed attendance.
-struct SampleHours {
-    let minutes: [Int]
-    let live: Bool
-    var total: Int { minutes[0] + minutes[1] }
-    init?(_ date: Date) {
-        let n = Clock.distance(Clock.sample, date)
-        guard (-28...0).contains(n), Roster().shift(date) != .off else { return nil }
-        live = n == 0
-        minutes = live ? [293, 25, 60, 132] : [456, 24, 60, 0]
+struct Shift: Identifiable, Equatable, Codable {
+    var id: String
+    var name: String
+    var badge: String
+    var start: Int
+    var finish: Int
+    var color: Int
+    var work = true
+    var end: Int { work ? finish + (finish <= start ? 1440 : 0) : 0 }
+    var night: Bool { work && (start < 300 || start >= 1080) }
+    var range: String { work ? Clock.hm(start) + (end >= 1440 ? " – 次日 " : " – ") + Clock.hm(finish) : "全天休息" }
+    static let base = [
+        Shift(id:"早",name:"早班",badge:"早",start:480,finish:960,color:1),
+        Shift(id:"中",name:"中班",badge:"中",start:960,finish:0,color:4),
+        Shift(id:"夜",name:"夜班",badge:"夜",start:0,finish:480,color:5),
+        Shift(id:"白",name:"白班",badge:"白",start:480,finish:1200,color:3),
+        Shift(id:"晚",name:"晚班",badge:"晚",start:1200,finish:480,color:6),
+        Shift(id:"休",name:"休息",badge:"休",start:0,finish:0,color:9,work:false)
+    ]
+    static var off: Shift { base[5] }
+}
+struct Assignment {
+    let day: Date
+    let regular: Shift
+    let duty: Shift?
+    var shifts: [Shift] { ([regular] + [duty].compactMap { $0 }).filter { $0.work }.sorted { $0.start < $1.start } }
+    var working: Bool { !shifts.isEmpty }
+    var start: Date { Clock.at(day, shifts.first?.start ?? 0) }
+    var end: Date { Clock.at(day, shifts.map(\.end).max() ?? 0) }
+    var planned: Int {
+        var sum = 0, cursor = 0
+        for shift in shifts { sum += max(0, shift.end - max(cursor, shift.start)); cursor = max(cursor, shift.end) }
+        return sum
+    }
+    func visible(_ now: Date) -> Shift {
+        shifts.first { Clock.at(day,$0.end) > now } ?? shifts.last ?? regular
+    }
+}
+struct Wake: Identifiable, Equatable, Codable {
+    let date: Date
+    let title: String
+    let lead: Int
+    var id: Date { date }
+}
+struct Place: Equatable, Codable {
+    var lat: Double
+    var lon: Double
+    var radius: Int
+    func distance(_ a: Double, _ b: Double) -> Double {
+        let rad = Double.pi / 180
+        let y = sin((a-lat)*rad/2), x = sin((b-lon)*rad/2)
+        let h = y*y + cos(lat*rad)*cos(a*rad)*x*x
+        return 12742000 * asin(sqrt(min(1,max(0,h))))
+    }
+}
+struct Tracking: Equatable, Codable {
+    var company: Place?
+    var home: Place?
+    var automatic = false, smart = true, lunch = false, remind = true
+    var begins = 690, returns = 810, lead = 20
+    var overlaps: Bool {
+        guard let c = company, let h = home else { return false }
+        return c.distance(h.lat,h.lon) <= Double(c.radius + h.radius)
+    }
+    func window(_ assignment: Assignment) -> DateInterval? {
+        let duration = (returns - begins + 1440) % 1440
+        guard lunch, assignment.working, (1...360).contains(duration) else { return nil }
+        var s = begins
+        if Clock.at(assignment.day,s + duration) <= assignment.start { s += 1440 }
+        let start = max(assignment.start,Clock.at(assignment.day,s)), end = Clock.at(assignment.day,s+duration)
+        return end > start && end < assignment.end ? DateInterval(start:start,end:end) : nil
+    }
+}
+struct Roster: Codable, Equatable {
+    static let templates = ["早早中中夜夜休休","白晚休休","白白晚晚休休","白白白白白休休"]
+    static let titles = ["四班三倒","白晚休休","两班倒 · 上四休二","长白班 · 上五休二"]
+    var types = Shift.base
+    var cycle = templates[2].map { String($0) }
+    var anchor = "2026-12-29"
+    var overrides: [String:String] = [:]
+    var interval = 6, dutyStart = "2026-12-31"
+    var dutyOn = true, dutyNotice = true
+    var task = Shift(id:"duty",name:"值班",badge:"值",start:480,finish:1020,color:1,work:false)
+    var lead = 45, enabled = true, restWake = false, restTime = 510
+    var leads: [String:Int] = [:]
+    var skipped: Date?
+    var sync = false, snooze = true, tone = "dawn", intensity = 1
+    var track = Tracking()
+    var settlement = 1
+    var history: [String:DutyRule] = [:]
+    struct DutyRule: Codable, Equatable {
+        var anchor: String, every: Int, shift: Shift
+        func has(_ d: Date) -> Bool {
+            every > 0 && Clock.distance(Clock.parse(anchor) ?? Clock.sample,d) % every == 0
+        }
+    }
+    var rule: DutyRule { DutyRule(anchor:dutyStart,every:dutyOn ? interval : 0,shift:task) }
+    mutating func preserveDuty(_ today: Date) {
+        let key = Clock.key(today)
+        if history[key] == nil { history[key] = rule }
+    }
+    func type(_ code: String) -> Shift { types.first { $0.id == code } ?? .off }
+    func shift(_ d: Date) -> Shift {
+        if let code = overrides[Clock.key(d)] { return type(code) }
+        guard !cycle.isEmpty else { return .off }
+        let n = Clock.distance(Clock.parse(anchor) ?? Clock.sample,d), count = cycle.count
+        return type(cycle[(n % count + count) % count])
+    }
+    func duty(_ d: Date) -> Bool { dutyShift(d) != nil }
+    func dutyShift(_ d: Date) -> Shift? {
+        let key = Clock.key(d)
+        let r = history.keys.filter { $0 > key }.min().flatMap { history[$0] } ?? rule
+        return r.has(d) ? r.shift : nil
+    }
+    func assignment(_ d: Date) -> Assignment { Assignment(day:Clock.day(d),regular:shift(d),duty:dutyShift(d)) }
+    func next(_ now: Date, count: Int = 1, lunch: Wake? = nil) -> [Wake] {
+        var list = [Wake]()
+        if let w = lunch, w.date > now, w.date != skipped { list.append(w) }
+        for n in 0...400 {
+            if list.count >= count + 2 { break }
+            let d = Clock.day(now,n), a = assignment(d)
+            let wake: Wake?
+            if a.working {
+                guard enabled else { continue }
+                wake = a.shifts.map { s -> Wake in
+                    let m = leads[s.id] ?? lead
+                    return Wake(date:Clock.at(d,s.start).addingTimeInterval(-Double(m * 60)),title:s.name,lead:m)
+                }.min { $0.date < $1.date }
+            } else {
+                wake = restWake ? Wake(date:Clock.at(d,restTime),title:"休息日",lead:0) : nil
+            }
+            if let w = wake, w.date > now, w.date != skipped, !list.contains(where: { $0.date == w.date }) { list.append(w) }
+        }
+        return Array(list.sorted { $0.date < $1.date }.prefix(count))
+    }
+    func activeDay(_ now: Date) -> Date {
+        let prior = Clock.day(now,-1)
+        return now < assignment(prior).end ? prior : Clock.day(now)
+    }
+    func arrivalDay(_ now: Date) -> Date? {
+        let d = activeDay(now), a = assignment(d), b = assignment(Clock.day(now,1))
+        if a.working && now < a.end { return d }
+        if b.working && b.start.timeIntervalSince(now) <= 14400 { return b.day }
+        return nil
+    }
+    func countdown(_ now: Date) -> (String,String) {
+        let d = activeDay(now), shift = assignment(d).visible(now)
+        if !shift.work { return ("休息日","好好享受今天") }
+        let start = Clock.at(d,shift.start), end = Clock.at(d,shift.end)
+        if now >= end { return ("已下班","辛苦了，早点休息") }
+        let before = now < start
+        return (Clock.hm(Int(ceil((before ? start : end).timeIntervalSince(now)/60))),before ? "距上班" : "距下班")
+    }
+    static func migrated(_ data: Data?) -> Roster {
+        struct Legacy: Decodable { var overrides:[String:Int]; var lead:Int; var enabled:Bool; var dutyStart:String; var interval:Int; var skipped:Date? }
+        var result = Roster()
+        if let data, let old = try? JSONDecoder().decode(Legacy.self,from:data) {
+            result.types[3].finish = 1050; result.types[4].name = "夜班"; result.types[4].badge = "夜"
+            result.overrides = old.overrides.mapValues { [0:"白",1:"晚"][$0] ?? "休" }
+            result.interval = max(1,old.interval); result.lead = old.lead; result.enabled = old.enabled
+            result.dutyStart = old.dutyStart; result.skipped = old.skipped
+        }
+        return result
     }
 }

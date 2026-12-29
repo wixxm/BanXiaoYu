@@ -10,6 +10,10 @@
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>用当前位置设置公司、家庭地点，判断上下班和午休。</string>
+  <key>NSLocationAlwaysAndWhenInUseUsageDescription</key><string>启用自动考勤后，即使锁屏也需要检测公司和家庭范围变化以记录上下班和返岗。</string>
+  <key>NSMotionUsageDescription</key><string>启用智能模式时，通过运动变化触发位置复核。</string>
+  <key>UIBackgroundModes</key><array><string>location</string></array>
   <key>NSAlarmKitUsageDescription</key><string>允许班小屿在你确认的上班前时间响铃，帮助你按班次起床。</string>
   <key>UILaunchScreen</key><dict/>
   <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
