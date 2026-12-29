@@ -1,0 +1,52 @@
+name: BanXiaoYu unsigned iPhone IPA
+on:
+  push:
+    branches: ['preview/ios-0.1']
+    paths: ['.github/workflows/ios-unsigned.yml']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile for physical iPhones without a provisioning profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -project ios/BanXiaoYu.xcodeproj -scheme BanXiaoYu \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
+            COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Verify and package unsigned app
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/BanXiaoYu.app"
+          bin="$app/BanXiaoYu"
+          test -x "$bin"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/_CodeSignature"
+          test "$(xcrun lipo -archs "$bin")" = arm64
+          xcrun vtool -show-build "$bin"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$app/Info.plist")" = iphoneos
+          if codesign -dv "$bin" 2>/dev/null; then echo 'Unexpected signature'; exit 1; fi
+          mkdir -p Payload
+          ditto --norsrc --noextattr "$app" Payload/BanXiaoYu.app
+          zip -qry BanXiaoYu-0.2.0-unsigned.ipa Payload
+          unzip -tq BanXiaoYu-0.2.0-unsigned.ipa
+          shasum -a 256 BanXiaoYu-0.2.0-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BanXiaoYu-unsigned-iphone
+          path: BanXiaoYu-0.2.0-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
