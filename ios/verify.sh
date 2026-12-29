@@ -11,4 +11,7 @@ xcodebuild -scheme BanXiaoYu -project BanXiaoYu.xcodeproj -configuration Debug \
   -derivedDataPath "$output/build" CODE_SIGNING_ALLOWED=NO build
 app="$output/build/Build/Products/Debug-iphonesimulator/BanXiaoYu.app"
 test -x "$app/BanXiaoYu"
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+  echo "app=$app" >> "$GITHUB_OUTPUT"
+fi
 printf 'Simulator app: %s\n' "$app"

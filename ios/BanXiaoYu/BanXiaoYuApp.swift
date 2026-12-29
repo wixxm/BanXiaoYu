@@ -31,7 +31,11 @@ struct Island: View {
     @AppStorage("liveMode") var live = false
     @Environment(\.scenePhase) var scene
     @State var plan = (UserDefaults.standard.data(forKey: "roster.v1").flatMap { try? JSONDecoder().decode(Roster.self, from: $0) }) ?? Roster()
+    #if targetEnvironment(simulator)
+    @State var tab = Int(ProcessInfo.processInfo.environment["BXY_PREVIEW_TAB"] ?? "0") ?? 0
+    #else
     @State var tab = 0
+    #endif
     @State var focus = Clock.sample
     @State var displayedMonth = Clock.month(Clock.sample)
     @State var summary = false

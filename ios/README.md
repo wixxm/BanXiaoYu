@@ -1,6 +1,6 @@
 # 班小屿 · iOS 0.1 试作
 
-面向 iOS 26 及以上的 iPhone，使用 SwiftUI、AlarmKit 和系统标签栏。工程没有第三方依赖。此包提供源码，尚未在 Xcode 编译或真机验证。随附的 HTML 是独立交互预览，无法调用 AlarmKit。
+面向 iOS 26 及以上的 iPhone，使用 SwiftUI、AlarmKit 和系统标签栏。工程没有第三方依赖。此分支用于模拟器验证，尚未完成真机验证。独立的 HTML 交互预览无法调用 AlarmKit。
 
 ## 试用路线
 
@@ -13,4 +13,4 @@
 
 使用装有 iOS 26 SDK 的 Xcode 26 或更新版本打开 `BanXiaoYu.xcodeproj`，选择 BanXiaoYu 方案与 iPhone 模拟器。真机安装需在签名设置里选择自己的开发团队并使用可用的 Bundle ID。仓库不含证书和账号。
 
-在此目录运行 `bash verify.sh` 会在两个时区分别执行 21 项排班检查，再构建模拟器应用。附带的 `ios-preview.yml.example` 是供仓库根目录 `.github/workflows/ios-preview.yml` 使用的示例，默认不运行。没有签名、分发或上架步骤。应在 iPhone 真机上额外验证授权被拒、锁屏静音、跨夜、时区变更及取消闹钟。
+在此目录运行 `bash verify.sh` 会在两个时区分别执行 21 项排班检查，再构建模拟器应用。在 preview/ios-0.1 分支上提交工程或工作流更改时，GitHub Actions 还会调用 preview.sh 在新建的 iPhone 模拟器中启动应用。首页的昼夜两种外观、排班、闹钟、统计与我的截图保留在该次运行的 iphone-previews 附件中 7 天。模拟器使用示例模式，不申请闹钟权限。工作流不使用签名证书，也不分发安装包。仍需在 iPhone 真机上验证授权被拒、锁屏静音、跨夜、时区变更及取消闹钟。
