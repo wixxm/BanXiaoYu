@@ -89,6 +89,10 @@ struct RecordEditor: View {
             }
             TextField("备注",text:$draft.note,axis:.vertical)
             if let reason = draft.validation { Text(reason).foregroundStyle(.orange) }
+            else {
+                let preview = Hours(date,store.plan,Entry(raw:draft),store.now)
+                LabeledContent("修正后工时",value:Clock.hm(preview.total))
+            }
             Button("保存修正") { save(draft) }.disabled(draft.validation != nil)
             if !store.book[date].raw.events.isEmpty { Button("排除误记，保留收入",role:.destructive) { var r = draft; r.excluded = true; save(r) } }
             if store.book[date].correction != nil { Button("撤销修正，恢复原始考勤") { save(nil) } }
@@ -173,6 +177,12 @@ extension Island {
                             Spacer(); Text(Clock.stamp(event.time,relativeTo:focus)).monospacedDigit()
                         }
                     }
+                    if h.entry.correction == nil && h.entry.raw.events.contains(where:{ $0.kind == .lunch }) {
+                        Button(h.entry.skipLunch == true ? "恢复这次午休" : "取消这次午休") {
+                            store.book[focus].skipLunch = h.entry.skipLunch != true
+                            if plan.sync { store.requestSync() }
+                        }
+                    }
                     if h.entry.record.last == .away { Text("最后一次离开暂作下班，再次到岗自动计入中途外出。").font(.footnote) }
                 }
             }
@@ -190,6 +200,13 @@ extension Island {
                 DisclosureGroup("收入 · "+Payment.money(r.income)) {
                     ForEach(r.rows.filter { !$0.entry.payments.isEmpty }) { h in
                         Button { report(h.day) } label: { LabeledContent(Clock.label(h.day),value:Payment.money(h.entry.income)) }
+                    }
+                }
+                if bounds.0 <= now {
+                    Menu("记收入 · 选择本期日期") {
+                        ForEach(r.rows.filter { $0.day <= now }.reversed()) { h in
+                            Button(Clock.label(h.day)+" · "+h.assignment.regular.name) { focus = h.day; panel = .payment }
+                        }
                     }
                 }
                 if period == 3 { Button("每月 \(plan.settlement) 日起算 · 修改") { panel = .settlement } }
@@ -220,6 +237,7 @@ extension Island {
                 LabeledContent("≥ 10 小时",value:"\(r.longDays) 天")
                 LabeledContent("日均 / 最长",value:Clock.hm(r.total/max(1,r.days))+" / "+Clock.hm(r.longest))
                 LabeledContent("最短休息间隔",value:r.gap.map(Clock.hm) ?? "—")
+                if r.nightStreak >= 2 { Text("本期连续夜班较多，注意安排休息。").font(.caption).foregroundStyle(.secondary) }
                 if r.overlaps > 0 { Text("有 \(r.overlaps) 处工时重叠，请核对").foregroundStyle(.orange) }
             }
         }

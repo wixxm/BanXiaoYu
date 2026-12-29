@@ -42,7 +42,18 @@ struct Entry: Codable, Equatable {
     var raw = Record()
     var correction: Record?
     var payments = [Payment]()
-    var record: Record { correction ?? raw }
+    var skipLunch: Bool?
+    var record: Record {
+        if let correction { return correction }
+        guard skipLunch == true else { return raw }
+        var copy = raw
+        copy.events.removeAll { $0.kind == .lunch }
+        // A manual pause and resume can leave two adjacent arrival events.
+        var compact = [Punch]()
+        for event in copy.events where event.kind != compact.last?.kind { compact.append(event) }
+        copy.events = compact
+        return copy
+    }
     var income: Int { payments.reduce(0) { $0+$1.cents } }
 }
 struct Segment {
@@ -108,8 +119,9 @@ struct Journal: Codable {
     }
     func hours(_ d: Date,_ plan: Roster,_ now: Date) -> Hours { Hours(d,plan,self[d],now) }
     func lunchWake(_ now: Date,_ plan: Roster) -> Wake? {
-        guard plan.track.remind,let key = active,let d = Clock.parse(key),days[key]?.record.last == .lunch,
-              days[key]?.record.excluded == false, let window = plan.track.window(plan.assignment(d)) else { return nil }
+        guard plan.track.remind,plan.track.automatic,let key = active,let d = Clock.parse(key),days[key]?.record.last == .lunch,
+              days[key]?.record.excluded == false, days[key]?.correction == nil, let window = plan.track.window(plan.assignment(d)),
+              let time = days[key]?.record.events.last?.time, time >= window.start, time < window.end else { return nil }
         let wake = window.end.addingTimeInterval(-Double(plan.track.lead * 60))
         return wake > now ? Wake(date:wake,title:"午休结束 · 返岗",lead:plan.track.lead) : nil
     }
@@ -117,9 +129,10 @@ struct Journal: Codable {
         let key = Clock.key(day)
         var item = self[day]
         if auto && item.correction != nil { return false }
-        var record = item.record
+        var record = item.correction ?? item.raw
         guard !record.excluded, record.last != .end, record.last != kind,
               (record.events.isEmpty ? kind == .inside : time > record.events.last!.time) else { return false }
+        if kind == .lunch { item.skipLunch = nil }
         if kind == .end && record.last == .away {
             record.events[record.events.count-1].kind = .field
         }
@@ -206,7 +219,8 @@ struct TrackingEngine {
         let a = plan.assignment(d), r = book[d].raw
         if r.last == .end || book[d].correction != nil { nextDelay = 900; return nil }
         if r.events.isEmpty && a.start.timeIntervalSince(fix) > 14400 { nextDelay = min(1800,a.start.timeIntervalSince(fix)); return nil }
-        let previous: Bool? = r.events.isEmpty ? nil : r.last == .inside
+        let effective = book[d].record
+        let previous: Bool? = effective.events.isEmpty ? nil : effective.last == .inside
         let near = abs(distance - Double(c.radius)) <= max(25,min(100,Double(c.radius)*0.4))
         if track.smart && near { movement(at:now,near:true) }
         let confirmed = evidence.accept(distance:distance,accuracy:accuracy,radius:c.radius,fix:fix,now:now,previous:previous,smart:track.smart && now < a.end)
@@ -243,7 +257,7 @@ struct TrackingEngine {
               book[d].raw.last == .away || book[d].raw.last == .lunch else { return change }
         let atHome = Evidence.side(home.distance(lat,lon),accuracy,home.radius)
         if book[d].raw.last == .lunch, let atHome { leftHome = !atHome }
-        if atHome == true, fix < window.end, !r.events.contains(where: { $0.kind == .lunch }),
+        if book[d].skipLunch != true, atHome == true, fix < window.end, !r.events.contains(where: { $0.kind == .lunch }),
            book.punch(.lunch,at:fix,day:d,auto:true) { leftHome = false; return "到家午休" }
         return change
     }
